@@ -165,6 +165,46 @@ test('reply ham, faol suhbat ham bo\'lmasa foydalanuvchilar ro\'yxati chiqadi', 
   assert.equal(String(faolOl().chat_id), '888');
 });
 
+test('@username bilan qo\'shilgan odam kontakti bilan birlashadi', async () => {
+  // Egasi uni qo'lda qo'shgan (chat_id yo'q), lichkada esa alohida kontakt bor
+  royxatQosh({ kalit: '@whatxdg' });
+  saveBizContact({ chat: { id: 8404 }, from: { username: 'whatxdg' }, business_connection_id: 'conn', date: Date.now() / 1000 }, 'Alyona');
+  kontaktTil(8404, 'ru', 'ruscha');
+
+  const bitta = odamlar().filter((o) => o.kalit === '@whatxdg');
+  assert.equal(bitta.length, 1);                 // ikki marta chiqmaydi
+  assert.equal(String(bitta[0].chatId), '8404'); // chat_id kontaktdan olindi
+  assert.equal(bitta[0].royxatda, true);
+  assert.equal(royxatTop({ chatId: 8404 })?.kalit, '@whatxdg');  // bazaga ham yozildi
+
+  // Tugmani bosganda «qoralama eskirdi» demaydi, xabar ketadi
+  faolQoy(null);
+  const { bot, calls, javoblar, ctx, bos } = soxtaBot();
+  await ofisXabar(bot, ctx({ message_id: 20, text: 'salom qalaysan' }));
+  const tanlov = tugmalar(javoblar.at(-1)).find((d) => d.endsWith('@whatxdg'));
+  assert.ok(tanlov);
+  navbat.push({ til: 'uz', til_nomi: 'o\'zbekcha', tarjima: 'привет, как ты' });
+  await bos(tanlov.slice('ofis:'.length));
+  const ok = tugmalar(javoblar.at(-1)).find((d) => d.startsWith('ofis:ok:'));
+  assert.ok(ok, javoblar.at(-1).text);
+  await bos(ok.slice('ofis:'.length));
+  const ketgan = calls.filter((c) => c.chat === '8404');
+  assert.equal(ketgan.length, 1);
+  assert.equal(ketgan[0].text, 'привет, как ты');
+});
+
+test('lichkaga hali yozmagan odamga bosilsa qoralama saqlanib qoladi', async () => {
+  royxatQosh({ kalit: '@hali_yozmagan' });
+  faolQoy(null);
+  const { bot, javoblar, ctx, bos } = soxtaBot();
+  await ofisXabar(bot, ctx({ message_id: 21, text: 'Salom' }));
+  const id = tugmalar(javoblar.at(-1))[0].split(':')[2];
+  // Ro'yxatdagi odamda chat_id yo'q — tugma ro'yxatda ko'rinmaydi,
+  // lekin eski xabardan bosilsa ham qoralama o'chib ketmasligi kerak
+  await bos(`to:${id}:@hali_yozmagan`);
+  assert.ok(qoralamaOl(id), 'qoralama saqlanib qolishi kerak');
+});
+
 test('panel: odam qo\'shish, ro\'yxat tugmalari va o\'chirish', async () => {
   const { bot, javoblar, ctx, bos } = soxtaBot();
   await ofisXabar(bot, ctx({ message_id: 16, text: '/start' }));

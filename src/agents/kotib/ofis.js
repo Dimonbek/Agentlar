@@ -36,7 +36,17 @@ export function odamlar() {
   const kontaktlar = getBizContacts();
   const chiq = [];
   for (const r of royxat()) {
-    const k = kontaktlar.find((c) => String(c.chat_id) === String(r.chat_id));
+    /*
+     * Ro'yxatga @username bilan kiritilgan odamning chat_id si bo'lmaydi.
+     * Lichka kontaktlari ichidan o'shani topamiz (username yoki id bo'yicha)
+     * va chat_id ni ro'yxatga biriktirib qo'yamiz — aks holda bitta odam
+     * ro'yxatda ham, kontaktlarda ham alohida bo'lib ko'rinardi.
+     */
+    const k = kontaktlar.find((c) => (
+      (r.chat_id != null && String(c.chat_id) === String(r.chat_id)) ||
+      royxatKalit(c.username || c.chat_id) === r.kalit
+    ));
+    if (k && r.chat_id == null) royxatChat(r.kalit, k.chat_id, k.sender);
     chiq.push({
       kalit: r.kalit,
       chatId: r.chat_id ?? k?.chat_id ?? null,
@@ -47,9 +57,11 @@ export function odamlar() {
     });
   }
   for (const c of kontaktlar) {
-    if (chiq.some((x) => String(x.chatId) === String(c.chat_id))) continue;
+    const kalit = royxatKalit(c.username || c.chat_id);
+    // Ro'yxatdagi odam ikkinchi marta chiqmasin: na chat_id, na kalit bo'yicha
+    if (chiq.some((x) => (x.chatId != null && String(x.chatId) === String(c.chat_id)) || x.kalit === kalit)) continue;
     chiq.push({
-      kalit: royxatKalit(c.username || c.chat_id),
+      kalit,
       chatId: c.chat_id,
       nom: c.sender,
       username: c.username,
@@ -71,7 +83,9 @@ export function odamNomi(o) {
 
 function odamTop(kalit) {
   const k = royxatKalit(kalit);
-  return odamlar().find((o) => o.kalit === k) ?? null;
+  const hamma = odamlar();
+  // Lichkaga yozgani (chat_id bor) ustun: faqat o'shanga javob yozib bo'ladi
+  return hamma.find((o) => o.kalit === k && o.chatId) ?? hamma.find((o) => o.kalit === k) ?? null;
 }
 
 function odamChatBoyicha(chatId) {
@@ -401,11 +415,16 @@ export function attachOfis(bot) {
         const [id, ...kalitQismi] = qism;
         const qoralama = qoralamaOl(id);
         const odam = odamTop(kalitQismi.join(':'));
-        qoralamaOchir(id);
-        if (!qoralama || !odam?.chatId) {
-          await ctx.answerCbQuery('Qoralama eskirdi — xabarni qayta yuboring.');
+        if (!odam?.chatId) {
+          // Qoralama joyida qoladi: boshqa odamni tanlash mumkin
+          await ctx.answerCbQuery('Bu odam hali lichkaga yozmagan — unga yoza olmayman.');
           return;
         }
+        if (!qoralama) {
+          await ctx.answerCbQuery('Qoralama topilmadi — xabarni qayta yuboring.');
+          return;
+        }
+        qoralamaOchir(id);
         faolQoy(odam.chatId);
         await ctx.answerCbQuery();
         await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
