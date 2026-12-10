@@ -145,7 +145,7 @@ test('reply bilan javob: birinchisida ruxsat so\'raladi, keyin avtomatik ketadi'
   assert.equal(ketgan2[1].opts.reply_parameters, undefined);
   // Hech qanday yangi xabar yo'q — faqat egasining xabariga belgi qo'yiladi
   assert.equal(javoblar.length, javoblarSoni);
-  assert.deepEqual(reaksiyalar.at(-1), { chat: '42', id: 12, emoji: '👌' });
+  assert.deepEqual(reaksiyalar.at(-1), { chat: '42', id: 12, emoji: '👍' });
 });
 
 test('rasm, video va stiker asl fayl bilan ketadi, izoh tarjima qilinadi', async () => {

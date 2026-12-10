@@ -207,9 +207,9 @@ async function javobTarjimasi(matn, til) {
 /*
  * Telegram faqat sanoqli emojiga reaksiya qo'yishga ruxsat beradi va ✅
  * ular orasida yo'q (REACTION_INVALID) — shuning uchun "ketdi" belgisi
- * 👌 bo'ladi. Ro'yxat o'zgarsa ham birinchi o'tgani eslab qolinadi.
+ * 👍 bo'ladi. Ro'yxat o'zgarsa ham birinchi o'tgani eslab qolinadi.
  */
-const BELGILAR = ['👌', '👍', '🤝'];
+const BELGILAR = ['👍', '👌', '🤝'];
 let belgiEmoji = null;
 
 /** Egasining xabariga "ketdi" belgisini qo'yadi (yangi xabar yubormay). */
