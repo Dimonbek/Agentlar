@@ -87,6 +87,13 @@ export const config = {
     // Bitta mijozga shuncha soatda bir martadan ko'p avto-javob ketmaydi
     autoReplySoat: num('BUSINESS_AUTOREPLY_SOAT', 6),
     ownerId: Number(process.env.BUSINESS_OWNER_ID) || null,
+    /*
+     * Lichka xabarlari qayerga tushsin:
+     *  guruh  — faqat jamoa guruhiga (eski tartib)
+     *  bot    — faqat egasining Debra bilan shaxsiy chatiga
+     *  ikkisi — ikkalasiga ham (sukut bo'yicha)
+     */
+    ofis: (process.env.LICHKA_OFIS || 'ikkisi').trim().toLowerCase(),
     autoReplyText:
       process.env.BUSINESS_AUTOREPLY_TEXT ||
       'Salom! Men Dilmurodning AI yordamchisiman 🤖 Xabaringizni unga yetkazdim — tez orada javob beradi. Shoshilinch bo\'lsa shu yerga yozib qoldiring.',

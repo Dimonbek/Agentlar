@@ -11,7 +11,7 @@ import { ritaTools, runRitaTool } from '../agents/radar/tools.js';
 import { saraTools, runSaraTool } from '../agents/sara/tools.js';
 import { memoryTools, runMemoryTool } from './xotira.js';
 import { log } from './logger.js';
-import { attachPrivateApproval, isBusinessOwner } from '../agents/kotib/approval.js';
+import { attachPrivateApproval, isBusinessOwner, isOfisChat } from '../agents/kotib/approval.js';
 import { tarjimaliJavob } from '../agents/kotib/javob.js';
 
 /** LLM'ga beriladigan suhbat tarixi uzunligi (≈30 savol-javob). */
@@ -123,7 +123,15 @@ export function createChatBot(persona, token) {
 
   bot.on('message', async (ctx) => {
     try {
-      if (String(ctx.chat.id) !== String(config.chat.groupChatId)) return;
+      const guruhda = String(ctx.chat.id) === String(config.chat.groupChatId);
+      /*
+       * Debra lichka "ofisi" — egasining bot bilan shaxsiy chati. U yerda
+       * faqat uzatilgan lichka xabariga yozilgan javob ishlanadi; qolgan
+       * suhbat avvalgidek guruhda boradi.
+       */
+      const shaxsiyOfis = !guruhda && persona.agent === 'kotib' &&
+        isOfisChat(ctx.chat.id) && !!ctx.message.reply_to_message;
+      if (!guruhda && !shaxsiyOfis) return;
       if (persona.agent === 'kotib' && (!isBusinessOwner(ctx.from?.id) || ctx.message.sender_chat || ctx.from?.is_bot)) return;
 
       const msg = ctx.message;
@@ -160,6 +168,7 @@ export function createChatBot(persona, token) {
        */
       const called = detectPersona(text);
       if (persona.agent === 'kotib' && !called && await tarjimaliJavob(bot, ctx, text)) return;
+      if (shaxsiyOfis) return;
 
       // Bu xabar menga tegishlimi?
       let query;

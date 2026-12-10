@@ -66,6 +66,21 @@ db.exec(`
     at               INTEGER NOT NULL
   );
 
+  -- Xuddi shu bog'lanish, lekin qaysi chatda ko'rsatilgani bilan: lichka
+  -- xabari ham jamoa guruhiga, ham egasining Debra bilan shaxsiy chatiga
+  -- tushadi, xabar id'lari esa har chatda o'z hisobidan ketadi.
+  CREATE TABLE IF NOT EXISTS biz_office (
+    office_chat_id TEXT NOT NULL,
+    message_id     INTEGER NOT NULL,
+    chat_id        INTEGER NOT NULL,
+    conn_id        TEXT,
+    sender         TEXT,
+    lang           TEXT,
+    lang_name      TEXT,
+    at             INTEGER NOT NULL,
+    PRIMARY KEY (office_chat_id, message_id)
+  );
+
   -- Business ulanish egasi (Dexter user id) va connection id
   CREATE TABLE IF NOT EXISTS biz_conn (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
@@ -213,6 +228,7 @@ export function prune(days = 90) {
   db.prepare('DELETE FROM runs WHERE ran_at < ?').run(cutoff);
   db.prepare('DELETE FROM biz_messages WHERE at < ?').run(cutoff);
   db.prepare('DELETE FROM biz_relay WHERE at < ?').run(cutoff);
+  db.prepare('DELETE FROM biz_office WHERE at < ?').run(cutoff);
 }
 
 // ---- Business (lichka) yordamchilari ----
@@ -232,30 +248,38 @@ export function getBizMessage(chatId, messageId) {
   return _getBiz.get(chatId, messageId);
 }
 
-const _saveRelay = db.prepare(
-  `INSERT OR REPLACE INTO biz_relay
-     (group_message_id, chat_id, conn_id, sender, lang, lang_name, at)
-   VALUES (?, ?, ?, ?, ?, ?, ?)`,
+const _saveOfis = db.prepare(
+  `INSERT OR REPLACE INTO biz_office
+     (office_chat_id, message_id, chat_id, conn_id, sender, lang, lang_name, at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 );
-const _getRelay = db.prepare(
-  `SELECT group_message_id, chat_id, conn_id, sender, lang, lang_name, at
+const _getOfis = db.prepare(
+  `SELECT chat_id, conn_id, sender, lang, lang_name, at
+     FROM biz_office WHERE office_chat_id = ? AND message_id = ?`,
+);
+// Tarjima birinchi marta chiqqanda yozuvlar faqat guruh uchun saqlangan edi
+const _getEski = db.prepare(
+  `SELECT chat_id, conn_id, sender, lang, lang_name, at
      FROM biz_relay WHERE group_message_id = ?`,
 );
 
 /**
- * Guruhdagi xabar bilan lichkani bog'laydi (header, uzatilgan xabar va
- * tarjima — uchalasi ham yoziladi, egasi qaysi biriga reply qilsa ham
- * javob to'g'ri odamga ketsin).
+ * Ofisdagi (guruh yoki egasining bot chati) xabarni lichkaga bog'laydi:
+ * header, uzatilgan xabar va tarjima — uchalasi ham yoziladi, egasi qaysi
+ * biriga reply qilsa ham javob to'g'ri odamga ketsin.
  */
-export function saveBizRelay({ groupMessageId, chatId, connId = null, sender = null, lang = null, langName = null }) {
-  if (!groupMessageId || !chatId) return;
-  _saveRelay.run(groupMessageId, chatId, connId, sender, lang, langName, Date.now());
+export function saveBizRelay({ ofisChatId, messageId, chatId, connId = null, sender = null, lang = null, langName = null }) {
+  if (!ofisChatId || !messageId || !chatId) return;
+  _saveOfis.run(String(ofisChatId), messageId, chatId, connId, sender, lang, langName, Date.now());
 }
 
-/** Guruhdagi xabar qaysi lichkaga tegishli (bo'lmasa null). */
-export function getBizRelay(groupMessageId) {
-  if (!groupMessageId) return null;
-  return _getRelay.get(groupMessageId) ?? null;
+/**
+ * Shu chatdagi xabar qaysi lichkaga tegishli (bo'lmasa null).
+ * eski=true — guruh uchun eski jadvaldan ham qidiriladi.
+ */
+export function getBizRelay(ofisChatId, messageId, { eski = false } = {}) {
+  if (!ofisChatId || !messageId) return null;
+  return _getOfis.get(String(ofisChatId), messageId) ?? (eski ? _getEski.get(messageId) ?? null : null);
 }
 
 const _bizSince = db.prepare(

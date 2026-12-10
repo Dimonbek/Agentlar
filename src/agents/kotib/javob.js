@@ -3,7 +3,7 @@ import { log } from '../../core/logger.js';
 import { esc } from '../../core/telegram.js';
 import { getBizRelay } from '../../core/db.js';
 import { tarjimaQil, bosh } from '../../core/tarjima.js';
-import { isBusinessOwner, proposePrivateMessage, KUTILMOQDA } from './approval.js';
+import { isBusinessOwner, proposePrivateMessage, isOfisChat, KUTILMOQDA } from './approval.js';
 
 /**
  * Guruhda uzatilgan lichka xabariga yozilgan javobni mijozning tiliga o'giradi
@@ -20,11 +20,12 @@ export async function tarjimaliJavob(bot, ctx, matn) {
   if (!config.tarjima.enabled) return false;
   const replyTo = ctx.message?.reply_to_message;
   if (!replyTo?.message_id) return false;
-  if (String(ctx.chat?.id) !== String(config.chat.groupChatId)) return false;
+  if (!isOfisChat(ctx.chat?.id)) return false;
   if (!isBusinessOwner(ctx.from?.id)) return false;
 
-  // Bu guruhdagi xabar qaysi lichkaga tegishli va mijoz qaysi tilda yozgan?
-  const bog = getBizRelay(replyTo.message_id);
+  // Bu chatdagi xabar qaysi lichkaga tegishli va mijoz qaysi tilda yozgan?
+  const guruhda = String(ctx.chat?.id) === String(config.chat.groupChatId);
+  const bog = getBizRelay(ctx.chat.id, replyTo.message_id, { eski: guruhda });
   if (!bog?.lang || bog.lang === 'uz') return false;
 
   const toza = String(matn ?? '').trim();

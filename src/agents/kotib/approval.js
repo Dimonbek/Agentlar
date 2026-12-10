@@ -13,8 +13,28 @@ export function isBusinessOwner(userId) {
   return !!owner && String(userId) === String(owner);
 }
 
+/**
+ * Lichka "ofisi" — jamoa guruhi yoki egasining Debra bilan shaxsiy chati.
+ * Ikkalasida ham uzatilgan xabarga javob yozish va tasdiqlash mumkin.
+ */
+export function isOfisChat(chatId) {
+  if (config.chat.groupChatId && String(chatId) === String(config.chat.groupChatId)) return true;
+  const owner = config.business.ownerId ?? getBizConn().owner_id;
+  return !!owner && String(chatId) === String(owner);
+}
+
+/** Kiruvchi xabar qaysi chatlarga uzatilsin (LICHKA_OFIS sozlamasi bo'yicha). */
+export function ofisChatlari() {
+  const owner = config.business.ownerId ?? getBizConn().owner_id;
+  const qayerga = config.business.ofis;
+  const royxat = [];
+  if (qayerga !== 'bot' && config.chat.groupChatId) royxat.push(String(config.chat.groupChatId));
+  if (qayerga !== 'guruh' && owner) royxat.push(String(owner));
+  return royxat;
+}
+
 export async function proposePrivateMessage(bot, chatId, text, auth) {
-  if (!isBusinessOwner(auth?.userId) || String(auth?.groupId) !== String(config.chat.groupChatId)) {
+  if (!isBusinessOwner(auth?.userId) || !isOfisChat(auth?.groupId)) {
     return 'Ruxsat yo‘q: faqat egasi xabar yuborishni so‘rashi mumkin.';
   }
   const contact = getBizContacts().find(c => String(c.chat_id) === String(chatId));

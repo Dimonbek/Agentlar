@@ -106,6 +106,8 @@ async function geminiJson(prompt) {
 
   const res = await fetch(url, {
     method: 'POST',
+    // Model osilib qolsa xabar uzatish navbati to'xtab qolmasin
+    signal: AbortSignal.timeout(25_000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
