@@ -204,14 +204,61 @@ async function javobTarjimasi(matn, til) {
   }
 }
 
-/**
- * Xabarni mijozga yuboradi. Ruxsat berilmagan bo'lsa avval bir marta
- * so'raydi — keyin o'sha odamga avtomatik ketaveradi.
+/*
+ * Telegram faqat sanoqli emojiga reaksiya qo'yishga ruxsat beradi va ✅
+ * ular orasida yo'q (REACTION_INVALID) — shuning uchun "ketdi" belgisi
+ * 👌 bo'ladi. Ro'yxat o'zgarsa ham birinchi o'tgani eslab qolinadi.
  */
-async function yubor(bot, ctx, { chatId, srcId, m, majburiy = false }) {
+const BELGILAR = ['👌', '👍', '🤝'];
+let belgiEmoji = null;
+
+/** Egasining xabariga "ketdi" belgisini qo'yadi (yangi xabar yubormay). */
+async function belgiQoy(bot, chatId, messageId) {
+  for (const emoji of belgiEmoji ? [belgiEmoji] : BELGILAR) {
+    try {
+      await bot.telegram.callApi('setMessageReaction', {
+        chat_id: chatId, message_id: messageId, reaction: [{ type: 'emoji', emoji }],
+      });
+      belgiEmoji = emoji;
+      return true;
+    } catch (e) {
+      log.warn(`Ofis: ${emoji} reaksiyasi qo'yilmadi — ${e.message.slice(0, 100)}`);
+    }
+  }
+  return false;
+}
+
+/**
+ * Yuborishni mijozga yetkazadi.
+ *
+ * Tasdiq uchun yangi xabar yozilmaydi: ruxsat so'ralgan xabar o'rniga
+ * «✅ Javob yuborildi» bo'lib tahrirlanadi, avtomatik ketganda esa
+ * egasining o'z xabariga ✅ reaksiya qo'yiladi. Xato bo'lgandagina
+ * sababi bilan ko'rsatiladi — chunki uni bilib qo'yish kerak.
+ */
+async function yubor(bot, ctx, { chatId, srcId, m, majburiy = false, tahrirId = null }) {
+  const chat = ctx.chat?.id ?? ctx.callbackQuery?.message?.chat?.id;
+  /** Natijani ko'rsatadi: bor xabarni tahrirlaydi yoki yangisini yozadi. */
+  const natija = async (matn, tugmalar = null) => {
+    const qoshimcha = { parse_mode: 'HTML', ...(tugmalar ? { reply_markup: tugmalar } : {}) };
+    if (tahrirId) {
+      try {
+        await bot.telegram.editMessageText(chat, tahrirId, undefined, matn, qoshimcha);
+        return;
+      } catch (e) {
+        log.warn(`Ofis: xabar tahrirlanmadi — ${e.message.slice(0, 100)}`);
+      }
+    }
+    await ctx.reply(matn, {
+      ...qoshimcha,
+      ...(m?.message_id ? { reply_parameters: { message_id: m.message_id } } : {}),
+    }).catch(() => {});
+  };
+
   const conn = getBizConn();
   if (!conn.conn_id) {
-    await ctx.reply('⚠️ Business ulanishi yo‘q — Telegram Business → Chatbots dan Debrani qayta ulang.');
+    await natija('\u274c <b>Yuborilmadi</b> \u2014 Business ulanishi yo\'q.\n' +
+      '<i>Telegram Business \u2192 Chatbots dan Debrani qayta ulang.</i>');
     return;
   }
   const odam = odamChatBoyicha(chatId) ?? { chatId, kalit: royxatKalit(chatId), nom: null, username: null };
@@ -220,15 +267,13 @@ async function yubor(bot, ctx, { chatId, srcId, m, majburiy = false }) {
 
   if (!ruxsat) {
     const id = qoralamaQosh({ id: qisqaId(), chatId, srcId, xabar: m });
-    await ctx.reply(
+    await natija(
       `<b>${esc(odamNomi(odam))}</b> ga yuborilsinmi?\n` +
-      '<i>Bir marta tasdiqlang — keyin shu odamga avtomatik ketaveradi.</i>',
-      { parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [[
-          { text: '✅ Yuborilsin', callback_data: `ofis:ok:${id}` },
-          { text: '❌ Bekor', callback_data: `ofis:bekor:${id}` },
-        ]] },
-        reply_parameters: { message_id: m.message_id } },
+      '<i>Bir marta tasdiqlang \u2014 keyin shu odamga avtomatik ketaveradi.</i>',
+      { inline_keyboard: [[
+        { text: '\u2705 Yuborilsin', callback_data: `ofis:ok:${id}` },
+        { text: '\u274c Bekor', callback_data: `ofis:bekor:${id}` },
+      ]] },
     );
     return;
   }
@@ -239,41 +284,43 @@ async function yubor(bot, ctx, { chatId, srcId, m, majburiy = false }) {
   const qoshimcha = { business_connection_id: conn.conn_id };
 
   try {
+    let tarjimali = false;
     if (messageKind(m) === 'text') {
       const t = await javobTarjimasi(m.text, til);
+      tarjimali = t.tarjima;
       await bot.telegram.sendMessage(chatId, t.matn, {
         ...qoshimcha,
         // Tarjima qilinmagan bo'lsa qalin/kursiv kabi belgilar saqlanadi
         ...(t.tarjima ? {} : { entities: m.entities }),
         ...(srcId ? { reply_parameters: { message_id: srcId } } : {}),
       });
-      faolQoy(chatId);
-      await ctx.reply(
-        t.tarjima
-          ? `✅ <b>${esc(odamNomi(odam))}</b> ga ketdi (${esc(bosh(tilNomi))}):\n<i>${esc(t.matn)}</i>`
-          : `✅ <b>${esc(odamNomi(odam))}</b> ga ketdi.`,
-        { parse_mode: 'HTML' },
-      );
     } else {
       // Rasm, video, stiker, ovoz — asl fayl ID bilan; izoh bo'lsa tarjima qilinadi
       const t = await javobTarjimasi(m.caption, til);
+      tarjimali = t.tarjima;
       const nusxa = { ...m, caption: t.matn ?? undefined, caption_entities: undefined };
       await relayMessage(bot.telegram, chatId, nusxa, srcId, qoshimcha);
-      faolQoy(chatId);
-      await ctx.reply(
-        `✅ <b>${esc(odamNomi(odam))}</b> ga ${esc(messageLabel(m))} ketdi` +
-        (t.tarjima ? ` (izoh ${esc(tilNomi)}ga o‘girildi)` : ''),
-        { parse_mode: 'HTML' },
-      );
     }
+    faolQoy(chatId);
     log.info(`Ofis: javob yuborildi (${odamNomi(odam)}${til ? `, uz → ${til}` : ''})`);
+
+    if (tahrirId) {
+      await natija(
+        `\u2705 <b>Javob yuborildi</b> \u2014 ${esc(odamNomi(odam))}` +
+        (tarjimali ? `\n<i>${esc(bosh(tilNomi))} tiliga o\u2018girib yuborildi.</i>` : ''),
+      );
+    } else if (m?.message_id && !(await belgiQoy(bot, chat, m.message_id))) {
+      // Reaksiya qo'yib bo'lmadi — hech bo'lmasa bitta qator bilan bildiramiz
+      await ctx.reply(`\u2705 <b>Yuborildi</b> \u2014 ${esc(odamNomi(odam))}`,
+        { parse_mode: 'HTML', reply_parameters: { message_id: m.message_id } }).catch(() => {});
+    }
   } catch (e) {
     log.warn(`Ofis: yuborilmadi — ${e.message.slice(0, 160)}`);
-    await ctx.reply(
-      `⚠️ Yuborilmadi: ${esc(e.message.slice(0, 160))}\n` +
+    await natija(
+      `\u274c <b>Yuborilmadi</b> \u2014 ${esc(odamNomi(odam))}\n` +
+      `<i>${esc(e.message.slice(0, 160))}</i>\n` +
       '<i>Telegram javobni faqat oxirgi 24 soatda xabar yozgan odamlarga ruxsat beradi.</i>',
-      { parse_mode: 'HTML' },
-    ).catch(() => {});
+    );
   }
   return kalit;
 }
@@ -427,8 +474,11 @@ export function attachOfis(bot) {
         qoralamaOchir(id);
         faolQoy(odam.chatId);
         await ctx.answerCbQuery();
-        await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
-        await yubor(bot, ctx, { chatId: odam.chatId, srcId: null, m: qoralama.m });
+        // "Kimga yuboray?" xabarining o'zi natijaga aylanadi — yangisi yozilmaydi
+        await yubor(bot, ctx, {
+          chatId: odam.chatId, srcId: null, m: qoralama.m,
+          tahrirId: ctx.callbackQuery?.message?.message_id ?? null,
+        });
         return;
       }
 
@@ -437,10 +487,13 @@ export function attachOfis(bot) {
         const qoralama = qoralamaOl(id);
         qoralamaOchir(id);        // ikki marta bosilsa ikki marta ketmasin
         await ctx.answerCbQuery();
-        await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
+        const tahrirId = ctx.callbackQuery?.message?.message_id ?? null;
         if (amal === 'bekor' || !qoralama) {
-          if (amal === 'bekor') await ctx.reply('Bekor qilindi.');
-          else await ctx.reply('Qoralama eskirdi — xabarni qayta yuboring.');
+          const matn = amal === 'bekor'
+            ? '❌ <b>Bekor qilindi</b>'
+            : '❌ <b>Qoralama topilmadi</b> — xabarni qayta yuboring.';
+          await ctx.telegram.editMessageText(ctx.chat.id, tahrirId, undefined, matn, { parse_mode: 'HTML' })
+            .catch(() => ctx.reply(matn.replace(/<[^>]+>/g, '')));
           return;
         }
         const odam = odamChatBoyicha(qoralama.chatId);
@@ -450,7 +503,8 @@ export function attachOfis(bot) {
           nom: odam?.nom ?? null,
         });
         royxatAvto(kalit, 1);     // endi shu odamga so'ralmaydi
-        await yubor(bot, ctx, { ...qoralama, majburiy: true });
+        // So'rov xabarining o'zi «✅ Javob yuborildi» bo'lib tahrirlanadi
+        await yubor(bot, ctx, { ...qoralama, majburiy: true, tahrirId });
         return;
       }
 
