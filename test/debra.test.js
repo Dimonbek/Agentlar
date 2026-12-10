@@ -8,6 +8,10 @@ process.env.ANTHROPIC_API_KEY = 'test';
 process.env.RADAR_BOT_TOKEN = 'test';
 process.env.GROUP_CHAT_ID = '-100';
 process.env.BUSINESS_OWNER_ID = '42';
+// Bu fayl uzatish va tasdiqlashni tekshiradi — tarjima o'chirilgan, aks holda
+// har bir soxta xabar uchun modelga haqiqiy so'rov ketardi (tarjima.test.js'da
+// u soxta javob bilan alohida tekshiriladi).
+process.env.TARJIMA = '0';
 
 const { relayMessage } = await import('../src/agents/kotib/relay.js');
 const { attachBusiness } = await import('../src/agents/kotib/business.js');

@@ -92,6 +92,15 @@ export const config = {
       'Salom! Men Dilmurodning AI yordamchisiman 🤖 Xabaringizni unga yetkazdim — tez orada javob beradi. Shoshilinch bo\'lsa shu yerga yozib qoldiring.',
   },
 
+  // Lichka yozishmalarini tarjima qilish (Debra)
+  tarjima: {
+    enabled: process.env.TARJIMA !== '0',
+    // Bepul kvota uchun Gemini; ishlamasa Claude'ga o'tadi
+    model: process.env.TARJIMA_MODEL || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    // Bundan uzun matn tarjima qilinmaydi (Telegram chegarasi 4096)
+    engKop: num('TARJIMA_ENG_KOP', 3500),
+  },
+
   radar: {
     token: req('RADAR_BOT_TOKEN'),
     chatId: req('GROUP_CHAT_ID'),

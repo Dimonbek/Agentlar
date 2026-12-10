@@ -53,6 +53,19 @@ db.exec(`
     last_at     INTEGER NOT NULL
   );
 
+  -- Guruhga uzatilgan lichka xabarlari: guruhdagi xabar id'si -> qaysi
+  -- lichka va qaysi tilda. Egasi guruhda shu xabarga reply qilib javob
+  -- yozsa, javob mijozning tiliga o'giriladi.
+  CREATE TABLE IF NOT EXISTS biz_relay (
+    group_message_id INTEGER PRIMARY KEY,
+    chat_id          INTEGER NOT NULL,
+    conn_id          TEXT,
+    sender           TEXT,
+    lang             TEXT,
+    lang_name        TEXT,
+    at               INTEGER NOT NULL
+  );
+
   -- Business ulanish egasi (Dexter user id) va connection id
   CREATE TABLE IF NOT EXISTS biz_conn (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
@@ -199,6 +212,7 @@ export function prune(days = 90) {
   db.prepare('DELETE FROM seen_items WHERE seen_at < ?').run(cutoff);
   db.prepare('DELETE FROM runs WHERE ran_at < ?').run(cutoff);
   db.prepare('DELETE FROM biz_messages WHERE at < ?').run(cutoff);
+  db.prepare('DELETE FROM biz_relay WHERE at < ?').run(cutoff);
 }
 
 // ---- Business (lichka) yordamchilari ----
@@ -216,6 +230,32 @@ export function saveBizMessage(chatId, messageId, sender, text) {
 }
 export function getBizMessage(chatId, messageId) {
   return _getBiz.get(chatId, messageId);
+}
+
+const _saveRelay = db.prepare(
+  `INSERT OR REPLACE INTO biz_relay
+     (group_message_id, chat_id, conn_id, sender, lang, lang_name, at)
+   VALUES (?, ?, ?, ?, ?, ?, ?)`,
+);
+const _getRelay = db.prepare(
+  `SELECT group_message_id, chat_id, conn_id, sender, lang, lang_name, at
+     FROM biz_relay WHERE group_message_id = ?`,
+);
+
+/**
+ * Guruhdagi xabar bilan lichkani bog'laydi (header, uzatilgan xabar va
+ * tarjima — uchalasi ham yoziladi, egasi qaysi biriga reply qilsa ham
+ * javob to'g'ri odamga ketsin).
+ */
+export function saveBizRelay({ groupMessageId, chatId, connId = null, sender = null, lang = null, langName = null }) {
+  if (!groupMessageId || !chatId) return;
+  _saveRelay.run(groupMessageId, chatId, connId, sender, lang, langName, Date.now());
+}
+
+/** Guruhdagi xabar qaysi lichkaga tegishli (bo'lmasa null). */
+export function getBizRelay(groupMessageId) {
+  if (!groupMessageId) return null;
+  return _getRelay.get(groupMessageId) ?? null;
 }
 
 const _bizSince = db.prepare(

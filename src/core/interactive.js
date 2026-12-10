@@ -12,6 +12,7 @@ import { saraTools, runSaraTool } from '../agents/sara/tools.js';
 import { memoryTools, runMemoryTool } from './xotira.js';
 import { log } from './logger.js';
 import { attachPrivateApproval, isBusinessOwner } from '../agents/kotib/approval.js';
+import { tarjimaliJavob } from '../agents/kotib/javob.js';
 
 /** LLM'ga beriladigan suhbat tarixi uzunligi (≈30 savol-javob). */
 const HISTORY_LIMIT = 60;
@@ -149,8 +150,18 @@ export function createChatBot(persona, token) {
         }
       }
 
-      // Bu xabar menga tegishlimi?
+      /*
+       * Guruhda uzatilgan lichka xabariga javob yozilgan bo'lsa — bu Debraga
+       * berilgan savol emas, mijozga javob. Uni mijozning tiliga o'girib,
+       * tasdiqlashga qo'yamiz.
+       *
+       * Chaqiruv so'zi bilan boshlangan xabar bundan mustasno: "Debra, bu
+       * odam nima demoqchi?" deganda baribir Debra javob berishi kerak.
+       */
       const called = detectPersona(text);
+      if (persona.agent === 'kotib' && !called && await tarjimaliJavob(bot, ctx, text)) return;
+
+      // Bu xabar menga tegishlimi?
       let query;
       if (called && called.agent === persona.agent) {
         query = stripTrigger(text, called);

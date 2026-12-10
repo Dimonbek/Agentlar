@@ -5,6 +5,9 @@ import { getBizConn, getBizContacts } from '../../core/db.js';
 const pending = new Map();
 const TTL = 10 * 60_000;
 
+/** Qoralama tayyor bo'lganda qaytariladigan javob (xato emasligining belgisi). */
+export const KUTILMOQDA = 'Xabar hali yuborilmadi. Egasi guruhdagi «Yuborish» tugmasini bosishi kerak.';
+
 export function isBusinessOwner(userId) {
   const owner = config.business.ownerId ?? getBizConn().owner_id;
   return !!owner && String(userId) === String(owner);
@@ -33,7 +36,7 @@ export async function proposePrivateMessage(bot, chatId, text, auth) {
   });
   pending.set(id, { chatId: contact.chat_id, connId: contact.conn_id, text,
     userId: auth.userId, groupId: auth.groupId, messageId: content.message_id, expires: Date.now() + TTL });
-  return 'Xabar hali yuborilmadi. Egasi guruhdagi «Yuborish» tugmasini bosishi kerak.';
+  return KUTILMOQDA;
 }
 
 export function attachPrivateApproval(bot) {
