@@ -14,7 +14,7 @@ const { tilKod, tilNomi, bosh, ehtimolUzbek, tarjimaQil } = await import('../src
 const { attachBusiness } = await import('../src/agents/kotib/business.js');
 const { tarjimaliJavob } = await import('../src/agents/kotib/javob.js');
 const { ofisChatlari, isOfisChat } = await import('../src/agents/kotib/approval.js');
-const { saveBizConn, saveBizContact, getBizRelay, saveBizRelay } = await import('../src/core/db.js');
+const { saveBizConn, saveBizContact, getBizRelay, saveBizRelay, royxatQosh, royxatOchir, faolQoy } = await import('../src/core/db.js');
 
 /*
  * Gemini o'rniga soxta javob. Haqiqiy tarmoqqa chiqmaydi: navbatga qo'yilgan
@@ -98,7 +98,7 @@ test('tarjimaQil: chet tilni o\'zbekchaga o\'giradi, o\'zbekchaga kvota sarflama
   assert.equal(nokerak.kerak, false);
 });
 
-test('lichka xabari guruhga ham, egasining bot chatiga ham tushadi: avval asl matn, keyin tarjima', async () => {
+test('ro\'yxatdan tashqari odam guruhga, ro\'yxatdagisi bot chatiga tushadi', async () => {
   tozala();
   saveBizConn(42, 'conn');
   navbat.push({ til: 'ru', til_nomi: 'ruscha', tarjima: 'Salom! Saytingiz qancha turadi?' });
@@ -106,48 +106,50 @@ test('lichka xabari guruhga ham, egasining bot chatiga ham tushadi: avval asl ma
 
   const { calls, bot, handlers } = soxtaBot();
   attachBusiness(bot);
-  await handlers.business_message({ update: { business_message: {
+  const xabar = {
     chat: { id: 77 }, from: { id: 77, first_name: 'Ivan', username: 'ivan' },
     message_id: 11, date: Math.floor(Date.now() / 1000), business_connection_id: 'conn',
     text: 'Здравствуйте! Сколько стоит сайт?',
-  } } });
+  };
+  await handlers.business_message({ update: { business_message: xabar } });
 
-  for (const ofis of ['-100', '42']) {
-    const q = calls.filter((c) => c.chat === ofis);
-    assert.match(q[0].text, /@ivan/, ofis);                       // 1. header
-    assert.equal(q[1].text, 'Здравствуйте! Сколько стоит сайт?'); // 2. asl matn
-    assert.match(q[2].text, /Ruscha → O'zbekcha/);                // 3. tarjima
-    assert.match(q[2].text, /Salom! Saytingiz qancha turadi\?/);
-    assert.equal(q[2].opts.reply_parameters.message_id, q[1].id); // tarjima asl matnga reply
-    assert.match(q[3].text, /Avtomatik javob yuborildi/);
-    // Uchala xabar ham o'z chatida lichkaga va tilga bog'landi
-    for (const c of q.slice(0, 3)) {
-      const bog = getBizRelay(ofis, c.id);
-      assert.equal(bog.chat_id, 77);
-      assert.equal(bog.lang, 'ru');
-      assert.equal(bog.lang_name, 'ruscha');
-    }
+  // Ro'yxatda yo'q — hammasi guruhga, bot chatiga hech narsa tushmaydi
+  const q = calls.filter((c) => c.chat === '-100');
+  assert.match(q[0].text, /@ivan/);                       // 1. header
+  assert.equal(q[1].text, xabar.text);                    // 2. asl matn
+  assert.match(q[2].text, /Ruscha → O'zbekcha/);          // 3. tarjima
+  assert.match(q[2].text, /Salom! Saytingiz qancha turadi\?/);
+  assert.equal(q[2].opts.reply_parameters.message_id, q[1].id);
+  assert.equal(calls.filter((c) => c.chat === '42').length, 0);
+  for (const c of q.slice(0, 3)) {
+    const bog = getBizRelay('-100', c.id);
+    assert.equal(bog.chat_id, 77);
+    assert.equal(bog.lang, 'ru');
+    assert.equal(bog.src_message_id, 11);                 // lichkadagi asl xabar
   }
-  // Mijozga avtomatik javob ruschaga o'girilib ketdi
   const mijoz = calls.filter((c) => c.chat === '77');
   assert.equal(mijoz.length, 1);
   assert.equal(mijoz[0].text, 'Я передал ваше сообщение.');
 
-  // Ikkinchi ruscha mijozda avto-javob tarjimasi keshdan olinadi
-  const oldin = sorovlar.length;
-  navbat.push({ til: 'ru', til_nomi: 'ruscha', tarjima: 'Rahmat' });
-  await handlers.business_message({ update: { business_message: {
-    chat: { id: 78 }, from: { id: 78, first_name: 'Pavel' }, message_id: 12,
-    date: Math.floor(Date.now() / 1000), business_connection_id: 'conn', text: 'Спасибо',
-  } } });
-  assert.equal(sorovlar.length, oldin + 1);
+  // Endi shu odam ro'yxatga qo'shildi — xabari faqat bot chatiga tushadi
+  royxatQosh({ kalit: '@ivan' });
+  navbat.push({ til: 'ru', til_nomi: 'ruscha', tarjima: 'Rahmat!' });
+  const ikkinchi = soxtaBot();
+  attachBusiness(ikkinchi.bot);
+  await ikkinchi.handlers.business_message({ update: { business_message: { ...xabar, message_id: 12, text: 'Спасибо!' } } });
+  assert.equal(ikkinchi.calls.filter((c) => c.chat === '-100').length, 0);
+  const botQ = ikkinchi.calls.filter((c) => c.chat === '42');
+  assert.equal(botQ[1].text, 'Спасибо!');
+  assert.match(botQ[2].text, /Ruscha → O'zbekcha/);
+  assert.equal(getBizRelay('42', botQ[2].id).src_message_id, 12);
+  royxatOchir('@ivan');
 });
 
-test('shaxsiy chat ishlamasa guruh baribir xabardor bo\'ladi', async () => {
+test('ro\'yxatdagi odamning bot chati ishlamasa xabar guruhga tushadi', async () => {
   tozala();
   saveBizConn(42, 'conn');
+  royxatQosh({ kalit: '80' });
   navbat.push({ til: 'ru', til_nomi: 'ruscha', tarjima: 'Salom' });
-  navbat.push({ til: 'uz', til_nomi: 'o\'zbekcha', tarjima: 'Передал.' });
   const handlers = {};
   const calls = [];
   let nextId = 600;
@@ -169,12 +171,47 @@ test('shaxsiy chat ishlamasa guruh baribir xabardor bo\'ladi', async () => {
     date: Math.floor(Date.now() / 1000), business_connection_id: 'conn', text: 'Привет',
   } } });
   const guruh = calls.filter((c) => c.chat === '-100');
-  assert.match(guruh[0].text, /Telegram ID/);
-  assert.equal(guruh[1].text, 'Привет');
+  const sarlavha = guruh.findIndex((c) => /Telegram ID/.test(c.text));
+  assert.ok(sarlavha >= 0);
+  assert.equal(guruh[sarlavha + 1].text, 'Привет');
   assert.ok(guruh.some((c) => /Ruscha → O'zbekcha/.test(c.text)));
-  assert.equal(calls.filter((c) => c.chat === '42').length, 0);
   // Shaxsiy chat ochilmagani bir marta aytiladi
   assert.equal(guruh.filter((c) => /\/start/.test(c.text)).length, 1);
+  royxatOchir('80');
+});
+
+test('boshqa odam yozib qolsa xabar ajralib turadi va o\'tish tugmasi chiqadi', async () => {
+  tozala();
+  saveBizConn(42, 'conn');
+  royxatQosh({ kalit: '@olga' });
+  faolQoy(777);                      // hozir boshqa odam bilan gaplashyapmiz
+  navbat.push({ til: 'en', til_nomi: 'inglizcha', tarjima: 'Mobil ilova ham qilasizmi?' });
+  navbat.push({ til: 'uz', til_nomi: 'o\'zbekcha', tarjima: 'I passed your message on.' });
+  const { calls, bot, handlers } = soxtaBot();
+  attachBusiness(bot);
+  await handlers.business_message({ update: { business_message: {
+    chat: { id: 95 }, from: { id: 95, first_name: 'Olga', username: 'olga' }, message_id: 3,
+    date: Math.floor(Date.now() / 1000), business_connection_id: 'conn',
+    text: 'Do you also make mobile apps?',
+  } } });
+  const sarlavha = calls.find((c) => c.chat === '42');
+  assert.match(sarlavha.text, /\u{1F514}\u{1F514} <b>YANGI ODAM YOZDI<\/b>/u);
+  assert.match(sarlavha.text, /@olga/);
+  const tugma = sarlavha.opts.reply_markup.inline_keyboard.flat()[0];
+  assert.equal(tugma.callback_data, 'ofis:switch:@olga');
+  // O'sha odam bilan gaplashayotganda ogohlantirish qo'yilmaydi
+  faolQoy(95);
+  navbat.push({ til: 'en', til_nomi: 'inglizcha', tarjima: 'Narxi qancha?' });
+  navbat.push({ til: 'uz', til_nomi: 'o\'zbekcha', tarjima: 'I passed your message on.' });
+  const ikki = soxtaBot();
+  attachBusiness(ikki.bot);
+  await ikki.handlers.business_message({ update: { business_message: {
+    chat: { id: 95 }, from: { id: 95, first_name: 'Olga', username: 'olga' }, message_id: 4,
+    date: Math.floor(Date.now() / 1000), business_connection_id: 'conn', text: 'How much?',
+  } } });
+  assert.doesNotMatch(ikki.calls.find((c) => c.chat === '42').text, /YANGI ODAM/);
+  royxatOchir('@olga');
+  faolQoy(null);
 });
 
 test('o\'zbekcha lichka xabariga tarjima qo\'shilmaydi', async () => {

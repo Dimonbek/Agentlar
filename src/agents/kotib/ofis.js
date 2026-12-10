@@ -1,0 +1,461 @@
+import { randomUUID } from 'node:crypto';
+import { config } from '../../core/config.js';
+import { log } from '../../core/logger.js';
+import { esc } from '../../core/telegram.js';
+import {
+  getBizConn, getBizContacts, getBizContact,
+  getBizRelay, saveBizRelay,
+  royxat, royxatQosh, royxatOchir, royxatTop, royxatAvto, royxatChat, royxatKalit,
+  faolQoy, faolOl,
+} from '../../core/db.js';
+import { tarjimaQil, bosh } from '../../core/tarjima.js';
+import { isBusinessOwner } from './approval.js';
+import { relayMessage, messageKind, messageLabel } from './relay.js';
+
+/*
+ * Lichka ofisi — Debra boti bilan shaxsiy chat.
+ *
+ * Shu yerda egasi o'z ro'yxatidagi odamlar bilan yozishadi: xabar kelsa avval
+ * asl tilida, keyin o'zbekchasi tushadi; egasi o'zbekcha yozadi, Debra esa
+ * uni mijozning tiliga o'girib yuboradi. Birinchi xabarda bir marta ruxsat
+ * so'raladi, keyin o'sha odamga avtomatik ketaveradi.
+ */
+
+const QORALAMA_TTL = 60 * 60_000;
+/** Shuncha vaqt jim turilsa "hozir kim bilan gaplashyapmiz" qaytadan so'raladi. */
+const FAOL_TTL = 12 * 3600_000;
+const kutilmoqda = new Map();   // egasi id -> nimani kutyapmiz ('qosh')
+const qoralamalar = new Map();  // qisqa id -> { chatId, srcId, m, at }
+
+const qisqaId = () => randomUUID().replace(/-/g, '').slice(0, 10);
+
+function tozala() {
+  for (const [k, v] of qoralamalar) if (Date.now() - v.at > QORALAMA_TTL) qoralamalar.delete(k);
+  if (qoralamalar.size > 200) qoralamalar.clear();
+}
+
+function egasi() {
+  return config.business.ownerId ?? getBizConn().owner_id;
+}
+
+/** Ro'yxat va lichka kontaktlarini bitta ko'rinishga keltiradi. */
+export function odamlar() {
+  const kontaktlar = getBizContacts();
+  const chiq = [];
+  for (const r of royxat()) {
+    const k = kontaktlar.find((c) => String(c.chat_id) === String(r.chat_id));
+    chiq.push({
+      kalit: r.kalit,
+      chatId: r.chat_id ?? k?.chat_id ?? null,
+      nom: r.nom || k?.sender || null,
+      username: k?.username || (r.kalit.startsWith('@') ? r.kalit.slice(1) : null),
+      royxatda: true,
+      avto: !!r.avto,
+    });
+  }
+  for (const c of kontaktlar) {
+    if (chiq.some((x) => String(x.chatId) === String(c.chat_id))) continue;
+    chiq.push({
+      kalit: royxatKalit(c.username || c.chat_id),
+      chatId: c.chat_id,
+      nom: c.sender,
+      username: c.username,
+      royxatda: false,
+      avto: false,
+    });
+  }
+  return chiq;
+}
+
+/** Tugma va xabarlarda ko'rinadigan nom: "Ali (@ali)" yoki "Ali (id 123)". */
+export function odamNomi(o) {
+  if (!o) return 'mijoz';
+  const belgi = o.username ? `@${o.username}` : o.chatId ? `id ${o.chatId}` : o.kalit;
+  return o.nom ? `${o.nom} (${belgi})` : String(belgi);
+}
+
+function odamTop(kalit) {
+  const k = royxatKalit(kalit);
+  return odamlar().find((o) => o.kalit === k) ?? null;
+}
+
+function odamChatBoyicha(chatId) {
+  return odamlar().find((o) => String(o.chatId) === String(chatId)) ?? null;
+}
+
+// ---- Marshrut: kim botga, kim guruhga ----
+
+/**
+ * Kiruvchi lichka xabari qaysi chat(lar)ga tushadi.
+ * Sukut bo'yicha ("royxat"): ro'yxatdagilar — egasining bot chatiga,
+ * qolganlari — jamoa guruhiga.
+ */
+export function marshrut(m) {
+  const guruh = config.chat.groupChatId ? String(config.chat.groupChatId) : null;
+  const uy = egasi() ? String(egasi()) : null;
+  const qayerga = config.business.ofis;
+
+  if (qayerga === 'guruh') return [guruh].filter(Boolean);
+  if (qayerga === 'bot') return [uy].filter(Boolean);
+  if (qayerga === 'ikkisi') return [guruh, uy].filter(Boolean);
+
+  const r = royxatTop({
+    chatId: m?.chat?.id,
+    userId: m?.from?.id,
+    username: m?.from?.username,
+  });
+  if (r && uy) {
+    // Ro'yxatga username bilan kiritilgan bo'lsa chat_id shu yerda biriktiriladi
+    if (m?.chat?.id) {
+      const nom = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ') || null;
+      royxatChat(r.kalit, m.chat.id, nom);
+    }
+    return [uy];
+  }
+  return [guruh].filter(Boolean);
+}
+
+/** Bot chatida xabar ajralib ko'rinsinmi: boshqa odam bilan gaplashayotganda. */
+export function diqqatKerakmi(m) {
+  const faol = faolOl();
+  return !!faol.chat_id && String(faol.chat_id) !== String(m?.chat?.id);
+}
+
+// ---- Panel ----
+
+function panelTugmalari() {
+  const rows = odamlar()
+    .filter((o) => o.royxatda)
+    .slice(0, 12)
+    .map((o) => [{
+      text: `${o.chatId ? '✍️' : '⏳'} ${odamNomi(o)}${o.avto ? '' : ' •'}`,
+      callback_data: `ofis:pick:${o.kalit}`,
+    }]);
+  rows.push([
+    { text: '➕ Odam qo‘shish', callback_data: 'ofis:add' },
+    { text: '🗑 O‘chirish', callback_data: 'ofis:del' },
+  ]);
+  return rows;
+}
+
+function panelMatni() {
+  const faol = faolOl();
+  const kim = faol.chat_id ? odamChatBoyicha(faol.chat_id) : null;
+  const ro = odamlar().filter((o) => o.royxatda);
+  return (
+    '👥 <b>Lichka ofisi</b>\n\n' +
+    (ro.length
+      ? `Ro‘yxatda ${ro.length} ta odam. Yozish uchun ismini bosing.\n` +
+        '⏳ — hali lichkaga yozmagan, • — yuborish uchun ruxsat so‘raladi.\n'
+      : 'Ro‘yxat bo‘sh. «Odam qo‘shish» bilan ID yoki @username kiriting.\n') +
+    (kim ? `\nHozir: <b>${esc(odamNomi(kim))}</b>` : '\nHozir hech kim tanlanmagan.')
+  );
+}
+
+async function panel(ctx) {
+  await ctx.reply(panelMatni(), {
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: panelTugmalari() },
+  });
+}
+
+/** Kimga yuborishni so'raydi: qoralama saqlanadi, ro'yxat tugmalar bilan chiqadi. */
+async function kimgaSora(ctx, m) {
+  tozala();
+  const id = qisqaId();
+  qoralamalar.set(id, { m, at: Date.now() });
+  const tugmalar = odamlar()
+    .filter((o) => o.chatId)
+    .slice(0, 10)
+    .map((o) => [{
+      text: `${o.royxatda ? '👤' : '💬'} ${odamNomi(o)}`,
+      callback_data: `ofis:to:${id}:${o.kalit}`,
+    }]);
+  if (!tugmalar.length) {
+    await ctx.reply('Hali hech kim lichkaga yozmagan — kimga yuborishni bilmayapman.');
+    return;
+  }
+  tugmalar.push([{ text: '➕ Odam qo‘shish', callback_data: 'ofis:add' }]);
+  await ctx.reply(
+    `Bu xabarni kimga yuboray?\n<i>${esc((m.text || m.caption || `[${messageLabel(m)}]`).slice(0, 120))}</i>`,
+    { parse_mode: 'HTML', reply_markup: { inline_keyboard: tugmalar } },
+  );
+}
+
+// ---- Yuborish ----
+
+/** Egasining matnini mijozning tiliga o'giradi (kerak bo'lmasa o'zini qaytaradi). */
+async function javobTarjimasi(matn, til) {
+  if (!matn || !til || til === 'uz') return { matn, tarjima: false, til: null };
+  try {
+    const t = await tarjimaQil(matn, { maqsad: til });
+    return t?.kerak ? { matn: t.matn, tarjima: true, til } : { matn, tarjima: false, til };
+  } catch (e) {
+    log.warn(`Ofis: javob tarjima qilinmadi — ${e.message.slice(0, 120)}`);
+    return { matn, tarjima: false, til, xato: true };
+  }
+}
+
+/**
+ * Xabarni mijozga yuboradi. Ruxsat berilmagan bo'lsa avval bir marta
+ * so'raydi — keyin o'sha odamga avtomatik ketaveradi.
+ */
+async function yubor(bot, ctx, { chatId, srcId, m, majburiy = false }) {
+  const conn = getBizConn();
+  if (!conn.conn_id) {
+    await ctx.reply('⚠️ Business ulanishi yo‘q — Telegram Business → Chatbots dan Debrani qayta ulang.');
+    return;
+  }
+  const odam = odamChatBoyicha(chatId) ?? { chatId, kalit: royxatKalit(chatId), nom: null, username: null };
+  const kalit = royxatQosh({ kalit: odam.kalit, chatId, nom: odam.nom });
+  const ruxsat = majburiy || !!royxatTop({ chatId })?.avto;
+
+  if (!ruxsat) {
+    tozala();
+    const id = qisqaId();
+    qoralamalar.set(id, { chatId, srcId, m, at: Date.now() });
+    await ctx.reply(
+      `<b>${esc(odamNomi(odam))}</b> ga yuborilsinmi?\n` +
+      '<i>Bir marta tasdiqlang — keyin shu odamga avtomatik ketaveradi.</i>',
+      { parse_mode: 'HTML', reply_markup: { inline_keyboard: [[
+        { text: '✅ Yuborilsin', callback_data: `ofis:ok:${id}` },
+        { text: '❌ Bekor', callback_data: `ofis:bekor:${id}` },
+      ]] } },
+    );
+    return;
+  }
+
+  const kontakt = getBizContact(chatId);
+  const til = kontakt?.lang && kontakt.lang !== 'uz' ? kontakt.lang : null;
+  const tilNomi = kontakt?.lang_name || til;
+  const qoshimcha = { business_connection_id: conn.conn_id };
+
+  try {
+    if (messageKind(m) === 'text') {
+      const t = await javobTarjimasi(m.text, til);
+      await bot.telegram.sendMessage(chatId, t.matn, {
+        ...qoshimcha,
+        // Tarjima qilinmagan bo'lsa qalin/kursiv kabi belgilar saqlanadi
+        ...(t.tarjima ? {} : { entities: m.entities }),
+        ...(srcId ? { reply_parameters: { message_id: srcId } } : {}),
+      });
+      faolQoy(chatId);
+      await ctx.reply(
+        t.tarjima
+          ? `✅ <b>${esc(odamNomi(odam))}</b> ga ketdi (${esc(bosh(tilNomi))}):\n<i>${esc(t.matn)}</i>`
+          : `✅ <b>${esc(odamNomi(odam))}</b> ga ketdi.`,
+        { parse_mode: 'HTML' },
+      );
+    } else {
+      // Rasm, video, stiker, ovoz — asl fayl ID bilan; izoh bo'lsa tarjima qilinadi
+      const t = await javobTarjimasi(m.caption, til);
+      const nusxa = { ...m, caption: t.matn ?? undefined, caption_entities: undefined };
+      await relayMessage(bot.telegram, chatId, nusxa, srcId, qoshimcha);
+      faolQoy(chatId);
+      await ctx.reply(
+        `✅ <b>${esc(odamNomi(odam))}</b> ga ${esc(messageLabel(m))} ketdi` +
+        (t.tarjima ? ` (izoh ${esc(tilNomi)}ga o‘girildi)` : ''),
+        { parse_mode: 'HTML' },
+      );
+    }
+    log.info(`Ofis: javob yuborildi (${odamNomi(odam)}${til ? `, uz → ${til}` : ''})`);
+  } catch (e) {
+    log.warn(`Ofis: yuborilmadi — ${e.message.slice(0, 160)}`);
+    await ctx.reply(
+      `⚠️ Yuborilmadi: ${esc(e.message.slice(0, 160))}\n` +
+      '<i>Telegram javobni faqat oxirgi 24 soatda xabar yozgan odamlarga ruxsat beradi.</i>',
+      { parse_mode: 'HTML' },
+    ).catch(() => {});
+  }
+  return kalit;
+}
+
+// ---- Egasining bot chatidagi xabari ----
+
+/** Debra bilan shaxsiy chatdagi har bir xabar shu yerdan o'tadi. */
+export async function ofisXabar(bot, ctx) {
+  const m = ctx.message;
+  if (!m || !isBusinessOwner(ctx.from?.id)) return;
+
+  const matn = (m.text || '').trim();
+
+  // 1. Odam qo'shish kutilyaptimi
+  if (kutilmoqda.get(String(ctx.from.id)) === 'qosh' && matn && !matn.startsWith('/')) {
+    kutilmoqda.delete(String(ctx.from.id));
+    const kalit = royxatQosh({ kalit: matn.split(/\s+/)[0] });
+    if (!kalit) {
+      await ctx.reply('Tushunmadim. ID (raqam) yoki @username yuboring.');
+      return;
+    }
+    const odam = odamTop(kalit);
+    await ctx.reply(
+      `✅ <b>${esc(odamNomi(odam) || kalit)}</b> ro‘yxatga qo‘shildi.\n` +
+      (odam?.chatId
+        ? 'Endi uning xabarlari shu yerga tushadi.'
+        : '<i>U lichkaga yozishi bilan xabarlari shu yerga tusha boshlaydi.</i>'),
+      { parse_mode: 'HTML' },
+    );
+    await panel(ctx);
+    return;
+  }
+
+  // 2. Buyruqlar
+  if (matn.startsWith('/')) {
+    const buyruq = matn.split(/[\s@]/)[0].toLowerCase();
+    if (['/start', '/ofis', '/royxat', '/help'].includes(buyruq)) {
+      await panel(ctx);
+      return;
+    }
+    if (buyruq === '/kim') {
+      const faol = faolOl();
+      const kim = faol.chat_id ? odamChatBoyicha(faol.chat_id) : null;
+      await ctx.reply(kim ? `Hozir: <b>${esc(odamNomi(kim))}</b>` : 'Hozir hech kim tanlanmagan.',
+        { parse_mode: 'HTML' });
+      return;
+    }
+    await panel(ctx);
+    return;
+  }
+
+  // 3. Kimga? Reply bo'lsa — o'sha odamga va o'sha xabarga javob bo'lib
+  const bog = m.reply_to_message
+    ? getBizRelay(ctx.chat.id, m.reply_to_message.message_id)
+    : null;
+  if (bog?.chat_id) {
+    await yubor(bot, ctx, { chatId: bog.chat_id, srcId: bog.src_message_id ?? null, m });
+    return;
+  }
+
+  // 4. Reply emas — faol suhbat bo'lsa o'shanga, bo'lmasa ro'yxat chiqadi
+  const faol = faolOl();
+  // Suhbat eskirgan bo'lsa qayta so'raymiz: uzoq tanaffusdan keyin xabar
+  // o'zi bilmagan odamga ketib qolmasin
+  if (faol.chat_id && Date.now() - (faol.at ?? 0) < FAOL_TTL) {
+    await yubor(bot, ctx, { chatId: faol.chat_id, srcId: null, m });
+    return;
+  }
+  await kimgaSora(ctx, m);
+}
+
+// ---- Tugmalar ----
+
+export function attachOfis(bot) {
+  bot.action(/^ofis:(.+)$/, async (ctx) => {
+    try {
+      if (!isBusinessOwner(ctx.from?.id)) {
+        await ctx.answerCbQuery('Ruxsat yo‘q.');
+        return;
+      }
+      const [amal, ...qism] = String(ctx.match[1]).split(':');
+
+      if (amal === 'panel') {
+        await ctx.answerCbQuery();
+        await panel(ctx);
+        return;
+      }
+
+      if (amal === 'add') {
+        kutilmoqda.set(String(ctx.from.id), 'qosh');
+        await ctx.answerCbQuery();
+        await ctx.reply('Kimni qo‘shay? ID (raqam) yoki @username yuboring.');
+        return;
+      }
+
+      if (amal === 'del') {
+        const tugmalar = odamlar().filter((o) => o.royxatda)
+          .map((o) => [{ text: `🗑 ${odamNomi(o)}`, callback_data: `ofis:rm:${o.kalit}` }]);
+        await ctx.answerCbQuery();
+        if (!tugmalar.length) {
+          await ctx.reply('Ro‘yxat bo‘sh.');
+          return;
+        }
+        tugmalar.push([{ text: '⬅️ Orqaga', callback_data: 'ofis:panel' }]);
+        await ctx.reply('Kimni ro‘yxatdan olay?', { reply_markup: { inline_keyboard: tugmalar } });
+        return;
+      }
+
+      if (amal === 'rm') {
+        royxatOchir(qism.join(':'));
+        await ctx.answerCbQuery('O‘chirildi');
+        await panel(ctx);
+        return;
+      }
+
+      if (amal === 'stop') {
+        royxatAvto(qism.join(':'), 0);
+        await ctx.answerCbQuery('Avtomatik yuborish to‘xtatildi');
+        return;
+      }
+
+      if (amal === 'pick' || amal === 'switch') {
+        const odam = odamTop(qism.join(':'));
+        if (!odam?.chatId) {
+          await ctx.answerCbQuery('Bu odam hali lichkaga yozmagan.');
+          return;
+        }
+        faolQoy(odam.chatId);
+        await ctx.answerCbQuery();
+        await ctx.reply(
+          `✍️ Endi <b>${esc(odamNomi(odam))}</b> bilan gaplashyapsiz.\n` +
+          '<i>Yozing — o‘zbekchasini uning tiliga o‘girib yuboraman.</i>',
+          { parse_mode: 'HTML' },
+        );
+        return;
+      }
+
+      if (amal === 'to') {
+        const [id, ...kalitQismi] = qism;
+        const qoralama = qoralamalar.get(id);
+        const odam = odamTop(kalitQismi.join(':'));
+        qoralamalar.delete(id);
+        if (!qoralama || !odam?.chatId) {
+          await ctx.answerCbQuery('Qoralama eskirdi — xabarni qayta yuboring.');
+          return;
+        }
+        faolQoy(odam.chatId);
+        await ctx.answerCbQuery();
+        await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
+        await yubor(bot, ctx, { chatId: odam.chatId, srcId: null, m: qoralama.m });
+        return;
+      }
+
+      if (amal === 'ok' || amal === 'bekor') {
+        const id = qism.join(':');
+        const qoralama = qoralamalar.get(id);
+        qoralamalar.delete(id);   // ikki marta bosilsa ikki marta ketmasin
+        await ctx.answerCbQuery();
+        await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
+        if (amal === 'bekor' || !qoralama) {
+          if (amal === 'bekor') await ctx.reply('Bekor qilindi.');
+          else await ctx.reply('Qoralama eskirdi — xabarni qayta yuboring.');
+          return;
+        }
+        const odam = odamChatBoyicha(qoralama.chatId);
+        const kalit = royxatQosh({
+          kalit: odam?.kalit ?? royxatKalit(qoralama.chatId),
+          chatId: qoralama.chatId,
+          nom: odam?.nom ?? null,
+        });
+        royxatAvto(kalit, 1);     // endi shu odamga so'ralmaydi
+        await yubor(bot, ctx, { ...qoralama, majburiy: true });
+        return;
+      }
+
+      await ctx.answerCbQuery();
+    } catch (e) {
+      log.error('Ofis tugmasi xatosi:', e.message?.slice(0, 160));
+      await ctx.answerCbQuery('Xatolik').catch(() => {});
+    }
+  });
+}
+
+/** Kiruvchi xabar bot chatiga tushganda ishlatiladigan qo'shimcha tugmalar. */
+export function kiruvchiTugmalar(m) {
+  const odam = odamChatBoyicha(m?.chat?.id) ?? null;
+  if (!odam?.kalit) return null;
+  return { inline_keyboard: [[
+    { text: '✍️ Shu odamga javob yozish', callback_data: `ofis:switch:${odam.kalit}` },
+  ]] };
+}
+
+export { yubor as ofisYubor, panel as ofisPanel };

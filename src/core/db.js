@@ -81,6 +81,24 @@ db.exec(`
     PRIMARY KEY (office_chat_id, message_id)
   );
 
+  -- Egasi qo'lda kiritgan shaxsiy ro'yxat. Bu odamlarning lichka xabari
+  -- guruhga emas, Debra bilan shaxsiy chatga tushadi; javob ham o'sha
+  -- yerdan, ruxsat bir marta so'ralgandan keyin avtomatik ketadi.
+  CREATE TABLE IF NOT EXISTS biz_royxat (
+    kalit   TEXT PRIMARY KEY,
+    chat_id INTEGER,
+    nom     TEXT,
+    avto    INTEGER NOT NULL DEFAULT 0,
+    at      INTEGER NOT NULL
+  );
+
+  -- Hozir kim bilan gaplashilyapti: reply qilinmagan xabar shu odamga ketadi
+  CREATE TABLE IF NOT EXISTS biz_faol (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    chat_id INTEGER,
+    at      INTEGER
+  );
+
   -- Business ulanish egasi (Dexter user id) va connection id
   CREATE TABLE IF NOT EXISTS biz_conn (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
@@ -231,6 +249,17 @@ export function prune(days = 90) {
   db.prepare('DELETE FROM biz_office WHERE at < ?').run(cutoff);
 }
 
+/** Eski bazaga yangi ustun qo'shadi (bor bo'lsa tegmaydi). */
+function ustunQosh(jadval, ustun, turi) {
+  const bor = db.prepare(`PRAGMA table_info(${jadval})`).all().some((c) => c.name === ustun);
+  if (!bor) db.exec(`ALTER TABLE ${jadval} ADD COLUMN ${ustun} ${turi}`);
+}
+// Lichkadagi asl xabar id'si — javobni o'sha xabarga reply qilib yuborish uchun
+ustunQosh('biz_office', 'src_message_id', 'INTEGER');
+// Mijoz qaysi tilda yozadi — reply qilinmagan javobni ham to'g'ri tilga o'girish uchun
+ustunQosh('biz_contacts', 'lang', 'TEXT');
+ustunQosh('biz_contacts', 'lang_name', 'TEXT');
+
 // ---- Business (lichka) yordamchilari ----
 
 const _saveBiz = db.prepare(
@@ -250,11 +279,11 @@ export function getBizMessage(chatId, messageId) {
 
 const _saveOfis = db.prepare(
   `INSERT OR REPLACE INTO biz_office
-     (office_chat_id, message_id, chat_id, conn_id, sender, lang, lang_name, at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+     (office_chat_id, message_id, chat_id, conn_id, sender, lang, lang_name, src_message_id, at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 );
 const _getOfis = db.prepare(
-  `SELECT chat_id, conn_id, sender, lang, lang_name, at
+  `SELECT chat_id, conn_id, sender, lang, lang_name, src_message_id, at
      FROM biz_office WHERE office_chat_id = ? AND message_id = ?`,
 );
 // Tarjima birinchi marta chiqqanda yozuvlar faqat guruh uchun saqlangan edi
@@ -268,9 +297,9 @@ const _getEski = db.prepare(
  * header, uzatilgan xabar va tarjima — uchalasi ham yoziladi, egasi qaysi
  * biriga reply qilsa ham javob to'g'ri odamga ketsin.
  */
-export function saveBizRelay({ ofisChatId, messageId, chatId, connId = null, sender = null, lang = null, langName = null }) {
+export function saveBizRelay({ ofisChatId, messageId, chatId, connId = null, sender = null, lang = null, langName = null, srcMessageId = null }) {
   if (!ofisChatId || !messageId || !chatId) return;
-  _saveOfis.run(String(ofisChatId), messageId, chatId, connId, sender, lang, langName, Date.now());
+  _saveOfis.run(String(ofisChatId), messageId, chatId, connId, sender, lang, langName, srcMessageId, Date.now());
 }
 
 /**
@@ -310,6 +339,72 @@ export function saveBizContact(m, sender) {
     sender=excluded.sender, username=excluded.username, conn_id=excluded.conn_id,
     last_at=excluded.last_at`).run(m.chat.id, sender, m.from?.username ?? null,
       m.business_connection_id, m.date * 1000 || Date.now());
+}
+
+// ---- Shaxsiy ro'yxat va faol suhbat ----
+
+/** Ro'yxat kaliti: @username kichik harfda yoki raqamli id. */
+export function royxatKalit(qiymat) {
+  const t = String(qiymat ?? '').trim().replace(/^@/, '').toLowerCase();
+  if (!t) return null;
+  return /^\d+$/.test(t) ? t : `@${t}`;
+}
+
+export function royxatQosh({ kalit, chatId = null, nom = null }) {
+  const k = royxatKalit(kalit);
+  if (!k) return null;
+  db.prepare(`INSERT INTO biz_royxat (kalit, chat_id, nom, avto, at) VALUES (?, ?, ?, 0, ?)
+    ON CONFLICT(kalit) DO UPDATE SET chat_id = COALESCE(excluded.chat_id, biz_royxat.chat_id),
+    nom = COALESCE(excluded.nom, biz_royxat.nom)`).run(k, chatId, nom, Date.now());
+  return k;
+}
+
+export function royxatOchir(kalit) {
+  const k = royxatKalit(kalit);
+  return k ? db.prepare('DELETE FROM biz_royxat WHERE kalit = ?').run(k).changes > 0 : false;
+}
+
+export function royxat() {
+  return db.prepare('SELECT * FROM biz_royxat ORDER BY at DESC').all();
+}
+
+/** Xabar egasi ro'yxatdami: chat_id, user id yoki username bo'yicha. */
+export function royxatTop({ chatId = null, userId = null, username = null } = {}) {
+  for (const k of [chatId, userId].filter((v) => v !== null && v !== undefined)) {
+    const r = db.prepare('SELECT * FROM biz_royxat WHERE chat_id = ? OR kalit = ?').get(k, String(k));
+    if (r) return r;
+  }
+  const k = username ? royxatKalit(username) : null;
+  return k ? db.prepare('SELECT * FROM biz_royxat WHERE kalit = ?').get(k) ?? null : null;
+}
+
+/** Ro'yxatdagi odamga yuborishga ruxsat berildi — keyin so'ralmaydi. */
+export function royxatAvto(kalit, avto = 1) {
+  const k = royxatKalit(kalit);
+  if (k) db.prepare('UPDATE biz_royxat SET avto = ? WHERE kalit = ?').run(avto ? 1 : 0, k);
+}
+
+/** Ro'yxatdagi yozuvga lichka chat_id sini biriktiradi (xabar kelganda). */
+export function royxatChat(kalit, chatId, nom = null) {
+  const k = royxatKalit(kalit);
+  if (k) db.prepare('UPDATE biz_royxat SET chat_id = ?, nom = COALESCE(?, nom) WHERE kalit = ?').run(chatId, nom, k);
+}
+
+export function faolQoy(chatId) {
+  db.prepare('INSERT OR REPLACE INTO biz_faol (id, chat_id, at) VALUES (1, ?, ?)').run(chatId, Date.now());
+}
+
+export function faolOl() {
+  return db.prepare('SELECT chat_id, at FROM biz_faol WHERE id = 1').get() ?? { chat_id: null, at: 0 };
+}
+
+/** Mijozning tili — keyingi javoblarni reply'siz ham to'g'ri tilga o'girish uchun. */
+export function kontaktTil(chatId, lang, langName) {
+  db.prepare('UPDATE biz_contacts SET lang = ?, lang_name = ? WHERE chat_id = ?').run(lang, langName, chatId);
+}
+
+export function getBizContact(chatId) {
+  return db.prepare('SELECT * FROM biz_contacts WHERE chat_id = ?').get(chatId) ?? null;
 }
 
 const _getAr = db.prepare('SELECT last_at FROM biz_autoreply WHERE chat_id = ?');
@@ -477,6 +572,7 @@ export const recordCheck = db.transaction((key, r) => {
   const row = { pkey: key, status: r.status, http: r.http ?? null, ms: r.ms ?? null, note: r.note ?? null, at: r.at };
   _saveCheck.run(row);
   _updProject.run({ key, ...row, fail_streak: r.fail_streak });
+  return true;
 });
 
 /** Oxirgi N ta tekshiruv (dashboard grafigi uchun). */

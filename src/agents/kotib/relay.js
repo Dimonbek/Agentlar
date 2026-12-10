@@ -18,8 +18,17 @@ export function messageKind(m) {
     ['text', 'contact', 'venue', 'location', 'poll', 'dice'].find(key => m[key]) || 'boshqa xabar';
 }
 
-export async function relayMessage(telegram, groupId, m, headerId) {
-  const options = { reply_parameters: { message_id: headerId } };
+/**
+ * Xabarni boshqa chatga asl fayl ID'lari bilan uzatadi.
+ * replyTo — o'sha chatdagi qaysi xabarga javob bo'lib tushsin (ixtiyoriy),
+ * qoshimcha — har bir so'rovga qo'shiladigan parametrlar (masalan
+ * business_connection_id: lichkaga egasining nomidan yuborish uchun).
+ */
+export async function relayMessage(telegram, groupId, m, replyTo, qoshimcha = {}) {
+  const options = {
+    ...(replyTo ? { reply_parameters: { message_id: replyTo } } : {}),
+    ...qoshimcha,
+  };
   if (m.text) return telegram.callApi('sendMessage', {
     chat_id: groupId, text: m.text, entities: m.entities, ...options,
   });

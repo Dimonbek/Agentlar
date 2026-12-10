@@ -2,6 +2,7 @@ import { config } from '../../core/config.js';
 import { log } from '../../core/logger.js';
 import { esc, splitMessage } from '../../core/telegram.js';
 import {
+  kontaktTil,
   saveBizMessage,
   getBizMessage,
   saveBizContact,
@@ -13,7 +14,7 @@ import {
 } from '../../core/db.js';
 import { tarjimaQil, bosh } from '../../core/tarjima.js';
 import { messageLabel, relayMessage } from './relay.js';
-import { ofisChatlari } from './approval.js';
+import { marshrut, diqqatKerakmi, kiruvchiTugmalar } from './ofis.js';
 
 /** Telegram Business (lichka) update'lari — bulardan foydalanish uchun launch'da allowedUpdates ochilishi kerak. */
 export const BUSINESS_UPDATES = [
@@ -77,6 +78,36 @@ async function tarjimaChiqar(bot, o, bog, t) {
     birinchi ??= yub?.message_id;
     if (yub?.message_id) saveBizRelay({ ofisChatId: o.chatId, messageId: yub.message_id, ...bog });
   }
+}
+
+/** Bitta ofis chatiga sarlavha va asl xabarni qo'yadi, bog'lanishni yozadi. */
+async function ofisgaQoy(bot, m, ofisId, { sarlavhaMatn, bog, sender, shaxsiy, diqqat }) {
+  /*
+   * Bot chatida boshqa odam bilan gaplashib turganda yangi xabar ko'zdan
+   * qochmasin: sarlavha ajralib turadi va darhol o'sha odamga o'tadigan
+   * tugma qo'yiladi.
+   */
+  const ogoh = shaxsiy && diqqat ? '🔔🔔 <b>YANGI ODAM YOZDI</b>\n' : '';
+  const tugmalar = shaxsiy ? kiruvchiTugmalar(m) : null;
+  const header = await bot.telegram.sendMessage(ofisId, ogoh + sarlavhaMatn, {
+    parse_mode: 'HTML',
+    link_preview_options: { is_disabled: true },
+    ...(tugmalar ? { reply_markup: tugmalar } : {}),
+  });
+  saveBizRelay({ ofisChatId: ofisId, messageId: header.message_id, ...bog });
+  let uzatilgan;
+  try {
+    uzatilgan = await relayMessage(bot.telegram, ofisId, m, header.message_id);
+  } catch (e) {
+    await bot.telegram.sendMessage(ofisId,
+      `⚠️ ${sender}: ${messageLabel(m)} uzatilmadi. Telegramda asl xabarni tekshiring.`,
+      { reply_parameters: { message_id: header.message_id } }).catch(() => {});
+    throw e;
+  }
+  if (uzatilgan?.message_id) {
+    saveBizRelay({ ofisChatId: ofisId, messageId: uzatilgan.message_id, ...bog });
+  }
+  return { chatId: ofisId, headerId: header.message_id, uzatilganId: uzatilgan?.message_id };
 }
 
 /*
@@ -171,35 +202,35 @@ export function attachBusiness(bot) {
         `Telegram ID: <code>${esc(m.from?.id ?? m.chat.id)}</code>\n` +
         `Xabar turi: ${messageLabel(m)}\n` +
         `Xabarning o‘zi quyida 👇`;
-      const bog = { chatId: m.chat.id, connId: live.id, sender };
+      const bog = { chatId: m.chat.id, connId: live.id, sender, srcMessageId: m.message_id };
 
       /*
-       * Xabar har bir "ofis" chatiga tushadi: jamoa guruhi va/yoki egasining
-       * Debra bilan shaxsiy chati (LICHKA_OFIS). Biri ishlamasa — masalan
-       * egasi botni hali ochmagan bo'lsa — qolgani baribir xabardor bo'ladi.
+       * Xabar qaysi "ofis" chatiga tushishini marshrut() hal qiladi: shaxsiy
+       * ro'yxatdagilar egasining Debra bilan chatiga, qolganlari jamoa
+       * guruhiga (LICHKA_OFIS bilan o'zgartirish mumkin).
        */
+      const uy = String(config.business.ownerId ?? getBizConn().owner_id ?? '');
+      const guruh = config.chat.groupChatId ? String(config.chat.groupChatId) : null;
+      const diqqat = diqqatKerakmi(m);
+      const nishonlar = marshrut(m);
       const ofislar = [];
-      for (const ofisId of ofisChatlari()) {
+      for (const ofisId of nishonlar) {
         try {
-          const header = await bot.telegram.sendMessage(ofisId, sarlavhaMatn,
-            { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
-          saveBizRelay({ ofisChatId: ofisId, messageId: header.message_id, ...bog });
-          let uzatilgan;
-          try {
-            uzatilgan = await relayMessage(bot.telegram, ofisId, m, header.message_id);
-          } catch (e) {
-            await bot.telegram.sendMessage(ofisId,
-              `⚠️ ${sender}: ${messageLabel(m)} uzatilmadi. Telegramda asl xabarni tekshiring.`,
-              { reply_parameters: { message_id: header.message_id } }).catch(() => {});
-            throw e;
-          }
-          if (uzatilgan?.message_id) {
-            saveBizRelay({ ofisChatId: ofisId, messageId: uzatilgan.message_id, ...bog });
-          }
-          ofislar.push({ chatId: ofisId, headerId: header.message_id, uzatilganId: uzatilgan?.message_id });
+          ofislar.push(await ofisgaQoy(bot, m, ofisId, { sarlavhaMatn, bog, sender, shaxsiy: ofisId === uy, diqqat }));
         } catch (e) {
           log.error(`Debra: ${ofisId} ga uzatilmadi — ${e.message.slice(0, 160)}`);
           ofisXatosi(bot, ofisId);
+        }
+      }
+      /*
+       * Ro'yxatdagi odamning xabari faqat bot chatiga ketadi — o'sha chat
+       * ishlamay qolsa xabar butunlay yo'qolmasin: oxirgi chora guruh.
+       */
+      if (!ofislar.length && guruh && !nishonlar.includes(guruh)) {
+        try {
+          ofislar.push(await ofisgaQoy(bot, m, guruh, { sarlavhaMatn, bog, sender, shaxsiy: false, diqqat: false }));
+        } catch (e) {
+          log.error(`Debra: guruhga ham uzatilmadi — ${e.message.slice(0, 160)}`);
         }
       }
       if (!ofislar.length) throw new Error('lichka xabari hech qayerga uzatilmadi');
@@ -213,6 +244,8 @@ export function attachBusiness(bot) {
       const tarjima = await tarjimaniTop(bot, m, ofislar);
       if (tarjima) {
         const tilBilan = { ...bog, lang: tarjima.til, langName: tarjima.tilNomi };
+        // Mijozning tili eslab qolinadi: reply qilinmagan javob ham shu tilga o'giriladi
+        kontaktTil(m.chat.id, tarjima.til, tarjima.tilNomi);
         for (const o of ofislar) {
           await tarjimaChiqar(bot, o, tilBilan, tarjima)
             .catch((e) => log.warn(`Debra: tarjima qo'yilmadi (${o.chatId}) — ${e.message.slice(0, 120)}`));
@@ -266,7 +299,7 @@ export function attachBusiness(bot) {
         const saved = getBizMessage(d.chat.id, id);
         const who = saved?.sender || d.chat?.first_name || 'Kimdir';
         const what = saved?.text ? `\nMatni: <i>${esc(saved.text)}</i>` : ' (matni saqlanmagan)';
-        for (const ofisId of ofisChatlari()) {
+        for (const ofisId of marshrut({ chat: d.chat })) {
           await bot.telegram.sendMessage(
             ofisId,
             `🗑 <b>${esc(who)}</b> lichkadagi xabarini o'chirdi.${what}`,

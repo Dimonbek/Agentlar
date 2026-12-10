@@ -89,11 +89,12 @@ export const config = {
     ownerId: Number(process.env.BUSINESS_OWNER_ID) || null,
     /*
      * Lichka xabarlari qayerga tushsin:
+     *  royxat — shaxsiy ro'yxatdagilar bot chatiga, qolganlari guruhga (sukut)
      *  guruh  — faqat jamoa guruhiga (eski tartib)
      *  bot    — faqat egasining Debra bilan shaxsiy chatiga
-     *  ikkisi — ikkalasiga ham (sukut bo'yicha)
+     *  ikkisi — ikkalasiga ham
      */
-    ofis: (process.env.LICHKA_OFIS || 'ikkisi').trim().toLowerCase(),
+    ofis: (process.env.LICHKA_OFIS || 'royxat').trim().toLowerCase(),
     autoReplyText:
       process.env.BUSINESS_AUTOREPLY_TEXT ||
       'Salom! Men Dilmurodning AI yordamchisiman 🤖 Xabaringizni unga yetkazdim — tez orada javob beradi. Shoshilinch bo\'lsa shu yerga yozib qoldiring.',
