@@ -6,7 +6,7 @@ import {
   getBizConn, getBizContacts, getBizContact,
   getBizRelay, saveBizRelay,
   royxat, royxatQosh, royxatOchir, royxatTop, royxatAvto, royxatChat, royxatKalit,
-  faolQoy, faolOl,
+  faolQoy, faolOl, qoralamaQosh, qoralamaOl, qoralamaOchir,
 } from '../../core/db.js';
 import { tarjimaQil, bosh } from '../../core/tarjima.js';
 import { isBusinessOwner } from './approval.js';
@@ -21,18 +21,11 @@ import { relayMessage, messageKind, messageLabel } from './relay.js';
  * so'raladi, keyin o'sha odamga avtomatik ketaveradi.
  */
 
-const QORALAMA_TTL = 60 * 60_000;
 /** Shuncha vaqt jim turilsa "hozir kim bilan gaplashyapmiz" qaytadan so'raladi. */
 const FAOL_TTL = 12 * 3600_000;
 const kutilmoqda = new Map();   // egasi id -> nimani kutyapmiz ('qosh')
-const qoralamalar = new Map();  // qisqa id -> { chatId, srcId, m, at }
 
 const qisqaId = () => randomUUID().replace(/-/g, '').slice(0, 10);
-
-function tozala() {
-  for (const [k, v] of qoralamalar) if (Date.now() - v.at > QORALAMA_TTL) qoralamalar.delete(k);
-  if (qoralamalar.size > 200) qoralamalar.clear();
-}
 
 function egasi() {
   return config.business.ownerId ?? getBizConn().owner_id;
@@ -71,7 +64,9 @@ export function odamlar() {
 export function odamNomi(o) {
   if (!o) return 'mijoz';
   const belgi = o.username ? `@${o.username}` : o.chatId ? `id ${o.chatId}` : o.kalit;
-  return o.nom ? `${o.nom} (${belgi})` : String(belgi);
+  // Ism bo'sh yoki faqat ko'rinmas belgidan iborat bo'lsa — faqat @username/ID
+  const nom = String(o.nom ?? '').replace(/[\s\u200b-\u200f\u2060\ufeff]+/g, ' ').trim();
+  return nom ? `${nom} (${belgi})` : String(belgi);
 }
 
 function odamTop(kalit) {
@@ -161,9 +156,7 @@ async function panel(ctx) {
 
 /** Kimga yuborishni so'raydi: qoralama saqlanadi, ro'yxat tugmalar bilan chiqadi. */
 async function kimgaSora(ctx, m) {
-  tozala();
-  const id = qisqaId();
-  qoralamalar.set(id, { m, at: Date.now() });
+  const id = qoralamaQosh({ id: qisqaId(), xabar: m });
   const tugmalar = odamlar()
     .filter((o) => o.chatId)
     .slice(0, 10)
@@ -178,7 +171,8 @@ async function kimgaSora(ctx, m) {
   tugmalar.push([{ text: '➕ Odam qo‘shish', callback_data: 'ofis:add' }]);
   await ctx.reply(
     `Bu xabarni kimga yuboray?\n<i>${esc((m.text || m.caption || `[${messageLabel(m)}]`).slice(0, 120))}</i>`,
-    { parse_mode: 'HTML', reply_markup: { inline_keyboard: tugmalar } },
+    { parse_mode: 'HTML', reply_markup: { inline_keyboard: tugmalar },
+      reply_parameters: { message_id: m.message_id } },
   );
 }
 
@@ -211,16 +205,16 @@ async function yubor(bot, ctx, { chatId, srcId, m, majburiy = false }) {
   const ruxsat = majburiy || !!royxatTop({ chatId })?.avto;
 
   if (!ruxsat) {
-    tozala();
-    const id = qisqaId();
-    qoralamalar.set(id, { chatId, srcId, m, at: Date.now() });
+    const id = qoralamaQosh({ id: qisqaId(), chatId, srcId, xabar: m });
     await ctx.reply(
       `<b>${esc(odamNomi(odam))}</b> ga yuborilsinmi?\n` +
       '<i>Bir marta tasdiqlang — keyin shu odamga avtomatik ketaveradi.</i>',
-      { parse_mode: 'HTML', reply_markup: { inline_keyboard: [[
-        { text: '✅ Yuborilsin', callback_data: `ofis:ok:${id}` },
-        { text: '❌ Bekor', callback_data: `ofis:bekor:${id}` },
-      ]] } },
+      { parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [[
+          { text: '✅ Yuborilsin', callback_data: `ofis:ok:${id}` },
+          { text: '❌ Bekor', callback_data: `ofis:bekor:${id}` },
+        ]] },
+        reply_parameters: { message_id: m.message_id } },
     );
     return;
   }
@@ -405,9 +399,9 @@ export function attachOfis(bot) {
 
       if (amal === 'to') {
         const [id, ...kalitQismi] = qism;
-        const qoralama = qoralamalar.get(id);
+        const qoralama = qoralamaOl(id);
         const odam = odamTop(kalitQismi.join(':'));
-        qoralamalar.delete(id);
+        qoralamaOchir(id);
         if (!qoralama || !odam?.chatId) {
           await ctx.answerCbQuery('Qoralama eskirdi — xabarni qayta yuboring.');
           return;
@@ -421,8 +415,8 @@ export function attachOfis(bot) {
 
       if (amal === 'ok' || amal === 'bekor') {
         const id = qism.join(':');
-        const qoralama = qoralamalar.get(id);
-        qoralamalar.delete(id);   // ikki marta bosilsa ikki marta ketmasin
+        const qoralama = qoralamaOl(id);
+        qoralamaOchir(id);        // ikki marta bosilsa ikki marta ketmasin
         await ctx.answerCbQuery();
         await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
         if (amal === 'bekor' || !qoralama) {

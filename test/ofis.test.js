@@ -11,7 +11,7 @@ process.env.GEMINI_API_KEY = 'test';
 const { ofisXabar, attachOfis, marshrut, diqqatKerakmi, odamlar } = await import('../src/agents/kotib/ofis.js');
 const {
   saveBizConn, saveBizContact, saveBizRelay, kontaktTil,
-  royxatQosh, royxatTop, royxat, faolQoy, faolOl,
+  royxatQosh, royxatTop, royxat, faolQoy, faolOl, qoralamaOl,
 } = await import('../src/core/db.js');
 
 const navbat = [];
@@ -149,6 +149,9 @@ test('reply ham, faol suhbat ham bo\'lmasa foydalanuvchilar ro\'yxati chiqadi', 
   assert.ok(javoblar.at(-1).opts.reply_markup.inline_keyboard.flat().some((b) => /@olga/.test(b.text)));
   const olga = kimga.find((d) => d.endsWith('@olga'));
   assert.ok(olga);
+  // Qoralama bazada turadi: servis qayta ishga tushsa ham tugma ishlaydi
+  const qoralamaId = olga.split(':')[2];
+  assert.equal(qoralamaOl(qoralamaId).m.text, 'Salom!');
 
   navbat.push({ til: 'uz', til_nomi: 'o\'zbekcha', tarjima: 'Привет!' });
   await bos(olga.slice('ofis:'.length));
@@ -176,6 +179,13 @@ test('panel: odam qo\'shish, ro\'yxat tugmalari va o\'chirish', async () => {
 
   await bos('rm:@yangi_mijoz');
   assert.equal(royxat().some((r) => r.kalit === '@yangi_mijoz'), false);
+});
+
+test('ismi bo\'sh kontakt faqat @username bilan ko\'rinadi', async () => {
+  saveBizContact({ chat: { id: 999 }, from: { username: 'Pampyska0' }, business_connection_id: 'conn', date: Date.now() / 1000 }, '  ');
+  const { odamNomi, odamlar } = await import('../src/agents/kotib/ofis.js');
+  const o = odamlar().find((x) => String(x.chatId) === '999');
+  assert.equal(odamNomi(o), '@Pampyska0');
 });
 
 test('begona odam ofisda hech narsa qila olmaydi', async () => {

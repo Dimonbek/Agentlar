@@ -99,6 +99,16 @@ db.exec(`
     at      INTEGER
   );
 
+  -- Kimga yuborish tanlanmagan (yoki ruxsat kutayotgan) xabar. Bazada
+  -- turadi: servis qayta ishga tushsa ham tugma ishlayveradi.
+  CREATE TABLE IF NOT EXISTS biz_qoralama (
+    id      TEXT PRIMARY KEY,
+    chat_id INTEGER,
+    src_id  INTEGER,
+    xabar   TEXT NOT NULL,
+    at      INTEGER NOT NULL
+  );
+
   -- Business ulanish egasi (Dexter user id) va connection id
   CREATE TABLE IF NOT EXISTS biz_conn (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
@@ -396,6 +406,28 @@ export function faolQoy(chatId) {
 
 export function faolOl() {
   return db.prepare('SELECT chat_id, at FROM biz_faol WHERE id = 1').get() ?? { chat_id: null, at: 0 };
+}
+
+/** Tugma bosilgunicha saqlanadigan qoralama (xabarning o'zi JSON bo'lib yotadi). */
+export function qoralamaQosh({ id, chatId = null, srcId = null, xabar }) {
+  db.prepare('DELETE FROM biz_qoralama WHERE at < ?').run(Date.now() - 24 * 3600_000);
+  db.prepare('INSERT OR REPLACE INTO biz_qoralama (id, chat_id, src_id, xabar, at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, chatId, srcId, JSON.stringify(xabar), Date.now());
+  return id;
+}
+
+export function qoralamaOl(id) {
+  const r = db.prepare('SELECT * FROM biz_qoralama WHERE id = ?').get(id);
+  if (!r) return null;
+  try {
+    return { id: r.id, chatId: r.chat_id, srcId: r.src_id, m: JSON.parse(r.xabar), at: r.at };
+  } catch {
+    return null;
+  }
+}
+
+export function qoralamaOchir(id) {
+  db.prepare('DELETE FROM biz_qoralama WHERE id = ?').run(id);
 }
 
 /** Mijozning tili — keyingi javoblarni reply'siz ham to'g'ri tilga o'girish uchun. */
