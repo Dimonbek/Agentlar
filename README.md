@@ -1,16 +1,6 @@
 # Agentlar — Dilmurodning Telegram agentlari
 
-Bitta Node.js xizmatida to‘rtta agent, Telegram integratsiyasi, loyiha monitoringi va ofis veb-sahifasi ishlaydi. Har bir agentning vazifasi alohida.
-
-## Ofis sahifasidan agentlarga topshiriq berish
-
-- Ofisning chap panelidagi **Chat** bo‘limidan **Hamma**ni tanlab bitta xabarni to‘rtala agentga yuboring yoki Debra, Rita, Layla va Sara bilan alohida yozing. Har bir suhbat SQLite bazasida alohida saqlanadi; Hamma javobida agent nomi ko‘rinadi.
-- Agentlar bosh sahifasidan yoki loyiha bo‘limidan **Loyiha qo‘shish**ni bosing. Loyiha nomi, kaliti, bo‘limi, manzili va monitoring turini kiriting. Loyiha sahifasidagi **Loyihani o‘chirish** monitoring yozuvi va tekshiruv tarixini olib tashlaydi, server xizmatini to‘xtatmaydi.
-- Loyihani vaqtincha to‘xtatish uchun Debra yoki Laylaga loyiha nomi va muddatini yozing, masalan: `Xarajat loyihasini 1 soatga to‘xtat`.
-- Agent faqat reja tayyorlaydi. Sahifada xizmat nomi va qayta ishga tushish vaqti chiqadi. Ko‘rsatilgan `TOXTAT <loyiha-kaliti>` iborasini kiritib tasdiqlagandan keyingina ilova xizmati to‘xtaydi.
-- Muddati tugagach xizmat avtomatik qayta ishga tushadi. Umumiy Caddy shlyuzi, ma’lumotlar bazasi va pochta xizmatini chatdan to‘xtatib bo‘lmaydi. Boshqaruv faqat monitoring ro‘yxatidagi Docker va systemd ilova xizmatlariga tegishli.
-- Reja, tasdiqlash, xato va avtomatik qayta ishga tushish `office_actions` jadvalida, bajarilgan ishlar esa `data/xotira/tarix/voqealar.jsonl` va agent xotirasida qayd qilinadi. Ofis suhbat oynasida oxirgi amallar ko‘rinadi.
-- Ofis serveri ichki manzilda tinglaydi; internetga chiqaruvchi Caddy Basic Auth orqali himoyalangan bo‘lishi kerak. Kod yangilangach, ishlayotgan servisni qayta deploy/restart qiling.
+Bitta kod bazasi, uchta alohida bot, bitta gruppa. Har bir agent — alohida shaxs.
 
 ## Debra: Telegram shaxsiy xabarlari
 
