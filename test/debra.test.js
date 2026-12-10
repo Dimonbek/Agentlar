@@ -51,9 +51,12 @@ test('Business relays GIF with identity, ignores owner/foreign connections, neve
   const m = { chat: { id: 7 }, from: { id: 7, first_name: 'Ali', username: 'AliTest' },
     message_id: 10, date: Math.floor(Date.now() / 1000), business_connection_id: 'conn', animation: { file_id: 'gif' } };
   await handlers.business_message({ update: { business_message: m } });
-  assert.match(calls[0][2], /^@AliTest\nTelegram ID: <code>7<\/code>\nXabar turi: GIF\n/);
-  assert.match(calls[0][2], /Telegram ID: <code>7<\/code>/);
-  assert.equal(calls[1][0], 'sendAnimation');
+  // GIF bitta xabar bo'lib ketadi: kim yozgani uning izohida
+  assert.equal(calls[0][0], 'sendAnimation');
+  assert.equal(calls[0][1].animation, 'gif');
+  assert.equal(calls[0][1].caption, '<b>@AliTest</b>\nID: <code>7</code>');
+  assert.equal(calls[0][1].parse_mode, 'HTML');
+  assert.equal(calls.length, 1);
   assert.equal(getBizContacts()[0].username, 'AliTest');
   const count = calls.length;
   await handlers.business_message({ update: { business_message: { ...m, from: { id: 42 } } } });
@@ -71,23 +74,39 @@ test('Business handler relays text, photo, video, GIF and sticker with sender ID
       payloads.push({ method, data });
     },
   } });
+  const boshi = '<b>Ali</b>\nID: <code>8</code>';
   const cases = [
-    [{ text: 'Salom <Debra>' }, 'sendMessage', 'text', 'Salom <Debra>'],
+    // matn \u2014 bitta xabar, media yo'q
+    [{ text: 'Salom <Debra>' }, null, null, null],
     [{ photo: [{ file_id: 'photo' }], caption: 'Rasm izohi' }, 'sendPhoto', 'photo', 'photo'],
     [{ video: { file_id: 'video' } }, 'sendVideo', 'video', 'video'],
     [{ animation: { file_id: 'gif' }, document: { file_id: 'gif-document' } }, 'sendAnimation', 'animation', 'gif'],
     [{ sticker: { file_id: 'sticker' } }, 'sendSticker', 'sticker', 'sticker'],
   ];
   for (const [content, method, field, expected] of cases) {
+    const eskiMatn = headers.length;
+    const eskiMedia = payloads.length;
     await handlers.business_message({ update: { business_message: {
       chat: { id: 7 }, from: { id: 8, first_name: 'Ali' }, business_connection_id: 'conn',
-      message_id: 100 + headers.length, date: Math.floor(Date.now() / 1000), ...content,
+      message_id: 100 + headers.length + payloads.length, date: Math.floor(Date.now() / 1000), ...content,
     } } });
-    assert.match(headers.at(-1), /^Username yo‘q\nTelegram ID: <code>8<\/code>\nXabar turi: /);
-    assert.match(headers.at(-1), /Telegram ID: <code>8<\/code>/);
+    if (!method) {
+      assert.equal(headers.length, eskiMatn + 1);
+      assert.equal(payloads.length, eskiMedia);
+      assert.equal(headers.at(-1), `${boshi}\n\nSalom &lt;Debra&gt;`);
+      continue;
+    }
     assert.equal(payloads.at(-1).method, method);
     assert.equal(payloads.at(-1).data[field], expected);
-    if (content.caption) assert.equal(payloads.at(-1).data.caption, content.caption);
+    if (method === 'sendSticker') {
+      // Stikerga izoh qo'yib bo'lmaydi \u2014 kim yozgani alohida qatorda
+      assert.equal(headers.length, eskiMatn + 1);
+      assert.equal(headers.at(-1), boshi);
+    } else {
+      assert.equal(headers.length, eskiMatn, 'media bilan qo\'shimcha xabar ketmasin');
+      assert.match(payloads.at(-1).data.caption, new RegExp(`^${boshi.replace(/[<>/]/g, '\\$&')}`));
+      if (content.caption) assert.match(payloads.at(-1).data.caption, /Rasm izohi/);
+    }
   }
 });
 

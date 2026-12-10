@@ -43,13 +43,23 @@ function soxtaBot(handlers = {}) {
     calls.push({ chat: String(chat), text, opts, id });
     return { message_id: id };
   };
+  // Tahrirlash yangi xabar yaratmaydi — borini o'zgartiradi
+  const tahrir = (id, matn) => {
+    const c = calls.find((x) => x.id === id);
+    if (!c) throw new Error('tahrirlash uchun xabar topilmadi');
+    c.text = matn;
+    c.tahrirlandi = (c.tahrirlandi ?? 0) + 1;
+    return true;
+  };
   return { calls, bot: { on: (e, fn) => { handlers[e] = fn; }, action: () => {}, telegram: {
     sendMessage: async (chat, text, opts) => yoz(chat, text, opts),
+    editMessageText: async (_chat, id, _inline, matn) => tahrir(id, matn),
+    editMessageCaption: async (_chat, id, _inline, matn) => tahrir(id, matn),
     callApi: async (method, data) => {
       if (method === 'getBusinessConnection') {
         return { id: 'conn', user: { id: 42 }, is_enabled: true, rights: { can_reply: true } };
       }
-      return yoz(data.chat_id, data.text, data);
+      return yoz(data.chat_id, data.text ?? data.caption, data);
     },
   } }, handlers };
 }
@@ -113,20 +123,27 @@ test('ro\'yxatdan tashqari odam guruhga, ro\'yxatdagisi bot chatiga tushadi', as
   };
   await handlers.business_message({ update: { business_message: xabar } });
 
-  // Ro'yxatda yo'q — hammasi guruhga, bot chatiga hech narsa tushmaydi
+  /*
+   * Ro'yxatda yo'q — hammasi guruhga, bot chatiga hech narsa tushmaydi.
+   * Eng muhimi: kim yozgani, asl matn, o'zbekchasi va avtomatik javob
+   * haqidagi qator — hammasi BITTA xabarda.
+   */
   const q = calls.filter((c) => c.chat === '-100');
-  assert.match(q[0].text, /@ivan/);                       // 1. header
-  assert.equal(q[1].text, xabar.text);                    // 2. asl matn
-  assert.match(q[2].text, /Ruscha → O'zbekcha/);          // 3. tarjima
-  assert.match(q[2].text, /Salom! Saytingiz qancha turadi\?/);
-  assert.equal(q[2].opts.reply_parameters.message_id, q[1].id);
+  assert.equal(q.length, 1);
+  const satr = q[0].text.split('\n');
+  assert.equal(satr[0], '<b>@ivan</b>');                  // 1-qator: username
+  assert.equal(satr[1], 'ID: <code>77</code>');           // 2-qator: telegram id
+  assert.equal(satr[2], '');
+  assert.equal(satr[3], xabar.text);                      // asl matn
+  assert.equal(satr[5], 'Salom! Saytingiz qancha turadi?');
+  assert.equal(satr[7], "<i>Ruscha → O'zbekcha</i>");     // oxirida: qaysi tildan
+  assert.match(q[0].text, /🤖 <i>Avtomatik javob yuborildi<\/i>/);
+  assert.equal(q[0].tahrirlandi, 1);                      // yangi xabar emas, tahrir
   assert.equal(calls.filter((c) => c.chat === '42').length, 0);
-  for (const c of q.slice(0, 3)) {
-    const bog = getBizRelay('-100', c.id);
-    assert.equal(bog.chat_id, 77);
-    assert.equal(bog.lang, 'ru');
-    assert.equal(bog.src_message_id, 11);                 // lichkadagi asl xabar
-  }
+  const bog = getBizRelay('-100', q[0].id);
+  assert.equal(bog.chat_id, 77);
+  assert.equal(bog.lang, 'ru');
+  assert.equal(bog.src_message_id, 11);                   // lichkadagi asl xabar
   const mijoz = calls.filter((c) => c.chat === '77');
   assert.equal(mijoz.length, 1);
   assert.equal(mijoz[0].text, 'Я передал ваше сообщение.');
@@ -139,9 +156,9 @@ test('ro\'yxatdan tashqari odam guruhga, ro\'yxatdagisi bot chatiga tushadi', as
   await ikkinchi.handlers.business_message({ update: { business_message: { ...xabar, message_id: 12, text: 'Спасибо!' } } });
   assert.equal(ikkinchi.calls.filter((c) => c.chat === '-100').length, 0);
   const botQ = ikkinchi.calls.filter((c) => c.chat === '42');
-  assert.equal(botQ[1].text, 'Спасибо!');
-  assert.match(botQ[2].text, /Ruscha → O'zbekcha/);
-  assert.equal(getBizRelay('42', botQ[2].id).src_message_id, 12);
+  assert.equal(botQ.length, 1);
+  assert.match(botQ[0].text, /^<b>@ivan<\/b>\nID: <code>77<\/code>\n\nСпасибо!\n\nRahmat!\n\n<i>Ruscha → O'zbekcha<\/i>/);
+  assert.equal(getBizRelay('42', botQ[0].id).src_message_id, 12);
   royxatOchir('@ivan');
 });
 
@@ -171,10 +188,10 @@ test('ro\'yxatdagi odamning bot chati ishlamasa xabar guruhga tushadi', async ()
     date: Math.floor(Date.now() / 1000), business_connection_id: 'conn', text: 'Привет',
   } } });
   const guruh = calls.filter((c) => c.chat === '-100');
-  const sarlavha = guruh.findIndex((c) => /Telegram ID/.test(c.text));
-  assert.ok(sarlavha >= 0);
-  assert.equal(guruh[sarlavha + 1].text, 'Привет');
-  assert.ok(guruh.some((c) => /Ruscha → O'zbekcha/.test(c.text)));
+  const xabar = guruh.find((c) => /ID: <code>80<\/code>/.test(c.text));
+  assert.ok(xabar, 'xabar guruhga tushishi kerak');
+  assert.match(xabar.text, /Привет/);
+  assert.match(xabar.text, /Ruscha → O'zbekcha/);
   // Shaxsiy chat ochilmagani bir marta aytiladi
   assert.equal(guruh.filter((c) => /\/start/.test(c.text)).length, 1);
   royxatOchir('80');
